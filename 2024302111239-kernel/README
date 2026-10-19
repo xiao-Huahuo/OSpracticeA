@@ -36,6 +36,8 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 ├── README                    # 当前内核结构、能力和运行方法
 ├── Makefile                  # 编译与 QEMU 启动入口
 ├── Makefile.upgrade          # Lab 2 用户程序内嵌规则，课程赠送件
+├── dump_pagetable-ABI.md      # Lab 3 页表输出规范，课程赠送件
+├── dump-callpoint-ABI.md      # Lab 3 页表重放说明，课程赠送件
 ├── check_expect.py           # 个性化 Banner 格式检查
 ├── expect_banner.txt         # Lab 1 预期 Banner 首行
 ├── 我的参数.txt               # 学号派生参数的可读清单
@@ -45,7 +47,9 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 ├── tests/
 │   ├── badecall.c            # 非法系统调用测试，课程赠送件
 │   ├── bufstorm.c            # 输入缓冲区测试，课程赠送件
-│   └── README-tests.md       # 官方测试用法
+│   ├── badaccess.c           # Lab 3 非法访存测试，课程赠送件
+│   ├── memcap.c              # Lab 3 内存耗尽测试，课程赠送件
+│   └── README-tests.md       # Lab 3 官方测试用法
 ├── user/
 │   ├── user.h                # 用户态接口声明，课程赠送件
 │   ├── usys.pl               # 系统调用桩生成脚本，课程赠送件
