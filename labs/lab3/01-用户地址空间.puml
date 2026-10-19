@@ -1,0 +1,56 @@
+@startuml
+!pragma layout smetana
+title Lab 3  首个 sh 的页表与内存权限
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName PingFang SC
+skinparam linetype ortho
+skinparam nodesep 24
+skinparam ranksep 28
+
+package "三级页表，页大小 4 KB" {
+  rectangle "L2 根页表" as Root
+  rectangle "低地址 L1\nL2[0]" as Low1
+  rectangle "低地址 L0\nL1[0]" as Low0
+  rectangle "高地址 L1\nL2[255]" as High1
+  rectangle "高地址 L0\nL1[511]" as High0
+  Root --> Low1
+  Low1 --> Low0
+  Root --> High1
+  High1 --> High0
+}
+
+package "sh 的用户地址空间" {
+  rectangle "TRAMPOLINE：0x3ffffff000\nperm=r-x-，U=0\n与内核页表映到同一物理跳板页" as Tramp #DDEBFA
+  rectangle "TRAPFRAME：0x3fffffe000\nperm=rw--，U=0\n每进程私有的寄存器现场" as TF #DDEBFA
+  rectangle "堆：从 0x5000 向上\nsbrk 按需即时分配，perm=rw-u" as Heap #E4F3E5
+  rectangle "用户栈：0x4000 到 0x5000\nperm=rw-u，禁止执行\n初始 sp=0x5000" as Stack #E4F3E5
+  rectangle "两页 guard：0x2000 到 0x4000\n不分配物理页，PTE 无效\n越界访问触发缺页异常" as Guard #FFF0D1
+  rectangle "数据与 BSS：0x1000 到 0x2000\nperm=rw-u，禁止执行" as Data #E4F3E5
+  rectangle "代码与只读数据：0 到 0x1000\nperm=r-xu，禁止写入\n实际入口由 ELF 提供" as Text #E8E3F8
+  Tramp -[hidden]down-> TF
+  TF -[hidden]down-> Heap
+  Heap -[hidden]down-> Stack
+  Stack -[hidden]down-> Guard
+  Guard -[hidden]down-> Data
+  Data -[hidden]down-> Text
+}
+Low0 --> Text : PTE[0]
+Low0 --> Data : PTE[1]
+Low0 --> Stack : PTE[4]
+High0 --> TF : PTE[510]
+High0 --> Tramp : PTE[511]
+
+note left of Low0
+  PTE[2]、PTE[3] 留空。
+  两页 guard 来自 LAB3_GUARD_PAGES。
+  dump 只打印有效项，因此省略这两页。
+end note
+
+note right of Stack
+  Lab 0 概念图中的一页 guard
+  在本轮扩展为学号指定的两页。
+  内核栈位于 RAM 恒等映射区；
+  本轮采用物理栈地址，未接入 KSTACK 高地址区。
+end note
+@enduml

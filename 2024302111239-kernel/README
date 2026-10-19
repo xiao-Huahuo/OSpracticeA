@@ -1,9 +1,10 @@
 个人累积内核
 ============
-当前内核从 _entry 启动，先打印 Lab 1 Banner 和自检，再进入 Lab 2 的交互式
-Shell。Lab 1 设计笔记见 ../labs/lab1/lab1设计文档.md，验收操作见
+当前内核从 _entry 启动，打印 Lab 1 Banner、自检和 Lab 3 初始页表，再进入
+交互式 Shell。Lab 1 设计笔记见 ../labs/lab1/lab1设计文档.md，验收操作见
 ../labs/lab1/lab1验收.md；Lab 2 设计见 ../labs/lab2/lab2设计文档.md，
 验收操作见 ../labs/lab2/lab2验收.md。
+Lab 3 设计与操作见 ../labs/lab3/lab3设计文档.md 和 ../labs/lab3/lab3验收.md。
 课程预置的 kernel.ld、riscv.h、memlayout.h、course_sid.h 保持原样；
 Makefile 在原有构建入口上接入 Lab 2 用户程序内嵌规则。
 
@@ -35,6 +36,7 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 2024302111239-kernel/
 ├── README                    # 当前内核结构、能力和运行方法
 ├── Makefile                  # 编译与 QEMU 启动入口
+├── build_user.py             # 派生用户链接脚本，提取 ELF 布局并生成内嵌元数据
 ├── Makefile.upgrade          # Lab 2 用户程序内嵌规则，课程赠送件
 ├── dump_pagetable-ABI.md      # Lab 3 页表输出规范，课程赠送件
 ├── dump-callpoint-ABI.md      # Lab 3 页表重放说明，课程赠送件
@@ -63,7 +65,11 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 │   ├── badecall.c            # 官方非法调用测试的构建入口
 │   ├── bufstorm.c            # 官方输入测试的构建入口
 │   ├── badptr.c              # 用户地址权限测试
-│   └── inputcheck.c          # 连续输入计数测试
+│   ├── inputcheck.c          # 连续输入计数测试
+│   ├── badaccess.c           # Lab 3 官方非法访问测试的构建入口
+│   ├── memcap.c              # Lab 3 官方内存上限测试的构建入口
+│   ├── vmcheck.c             # 保护页、跨页拷贝、fork 与堆边界检查
+│   └── bgspin.c              # 后台启动官方 spin，验证 Shell 并发
 └── kernel/
     ├── kernel.ld             # 内核链接地址与段布局，课程预置
     ├── riscv.h               # RISC-V CSR 与底层指令接口，课程预置
@@ -77,16 +83,17 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
     ├── param.h               # Lab 2 常量约定，课程赠送件
     ├── trampoline.S          # 用户陷入与返回汇编，课程赠送件
     ├── defs.h                # 启动、控制台与陷入函数声明
-    ├── vmcore.h              # 页分配和 Sv39 映射接口
+    ├── vmcore.h              # 页分配、Sv39、受控拷贝与 dump 接口
     ├── proc.h                # 进程状态与 trapframe 布局
     ├── entry.S               # 启动入口与内核栈，Lab 1 实现
     ├── start.c               # M 态配置、特权级切换与时钟入口
     ├── console.c             # UART 发送、接收与输入环形缓冲
     ├── printf.c              # 最小格式化输出，Lab 1 实现
     ├── main.c                # Banner、自检与 Lab 2 子系统初始化
-    ├── kalloc.c              # 物理页分配与释放
-    ├── vm.c                  # Sv39 内核和用户页表
-    ├── proc.c                # fork、exec、wait 与进程生命周期
+    ├── kalloc.c              # 位图分配、学号顺序、物理配额与空闲计数
+    ├── memtest.c             # 条件编译的真实耗尽与事务回滚自测
+    ├── vm.c                  # Sv39 映射事务、解映射、受控拷贝与页表输出
+    ├── proc.c                # fork、exec、wait、EAGER sbrk 与进程生命周期
     ├── swtch.S               # 内核调度上下文切换
     ├── trap.c                # 用户陷入和内核中断分发
     ├── kernelvec.S           # 内核中断寄存器保存与恢复
@@ -97,10 +104,11 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 当前能力
 ========
 
-Lab 1 的启动、Banner 与格式化自检保持原样。Lab 2 已接通课程跳板、Sv39 最小
-映射、系统调用、UART 中断输入、按学号配置的 128 字节字符流缓冲和单核进程切换。
-QEMU 可运行 `sh`、`hi`、`spin`，非法调用号及用户指针测试返回预期错误。
-Shell 支持退格修改命令；多字节控制台读取在换行或读满后返回，使手动输入的 `bufstorm` 按整行工作。单字节读取继续逐字符返回。
+Lab 1 的启动输出与 Lab 2 的串口、陷入和 Shell 交互保持通过。Lab 3 已接通按学号顺序与配额管理的物理页位图、Sv39 映射失败回滚、代码 RX 与数据/栈 RW 权限、两页无映射 guard，以及逐页检查的 copyin/copyout/copyinstr。
+
+fork 深拷贝用户页并跳过 guard 空洞，exec 全部成功后才替换旧空间，sbrk 即时分配与回收堆页。首个 sh 装配后自动 dump，Control+P 可在进程上下文重放当前页表与空闲页计数。内嵌用户程序包括 sh、hi、spin、badecall、bufstorm、inputcheck、badptr、badaccess、memcap、vmcheck 和 bgspin。
+
+本轮仍为课程单 hart 内核，时钟使用 CSR，用户程序来自内存内嵌表。课程内核链接脚本缺少 etext，内核 RAM 按阶段约束统一 RWX；用户代码页已经保持只读。CLINT MMIO 与 KSTACK 高地址栈映射的取舍见 Lab 3 设计文档。
 
 当前稳定接口与约定
 ==================
@@ -112,13 +120,17 @@ Shell 支持退格修改命令；多字节控制台读取在换行或读满后�
 - `kernel/course_sid.h` 是个性化参数的唯一来源。
 - Lab 1 的入口为 `_entry`、`start` 和 `kernel_main`；模块接口在 `kernel/defs.h`。
 - `consoleputc` 在 hart 0 同步发送字节，每 23 字节执行学号节流。
-- Lab 2 的用户入口为只读 `trampoline.S`；`proc.h` 的 trapframe 布局与赠送汇编一致。
-- 用户程序位于每进程的低地址映射，trapframe 与 trampoline 位于课程约定的高地址。
+- 用户入口为只读 `trampoline.S`；`proc.h` 的 trapframe 布局与赠送汇编一致。
+- 用户程序位于每进程低地址的独立映射，trapframe 与 trampoline 位于课程约定的高地址。
+- `_uprog_table` 原格式保持不变，ELF 入口、数据边界与 BSS 末尾由并列的 `_uprog_layout` 提供。
+- 用户代码和只读数据为 RX，数据、栈和堆为 RW，guard 保持无映射。
+- Lab 3 映射与解除映射接口在 `kernel/vmcore.h`，SYS_sbrk 沿用调用号 12。
+- 页表输出沿用课程 ABI 前缀与四位 perm，LEAF 补充真实硬件 A/D 观测。
 
 本机运行方法
 ============
 
-本机 Homebrew 工具链使用 `riscv64-elf-` 前缀。Lab 2 增量包加入了二进制转换步骤，构建与启动时一并指定 `OBJCOPY`：
+本机 Homebrew 工具链使用 `riscv64-elf-` 前缀。用户程序内嵌包含二进制转换步骤，构建与启动时一并指定 `OBJCOPY`：
 
 ```bash
 make clean
@@ -147,8 +159,19 @@ OSLAB1 sid=2024302111239 mod97=0x1d
 python3 check_expect.py 2024302111239
 python3 ../labs/lab1/test_lab1.py
 python3 ../labs/lab2/test_lab2.py
+python3 ../labs/lab3/test_lab3.py
+python3 ../labs/lab3/test_lab3.py --uart
 ```
 
-Lab 1 在 `lab1-submit` 节点的课程验收结果为 `3/3`。当前 Lab 2 会产生正常的
-用户系统调用、时钟和 UART 中断日志，按 Lab 2 文档运行交互测试与旧输出回归。
-课程链接脚本的 RWX 加载段提示仍存在，原因与测试结果见 Lab 2 文档。
+Lab 1 在 lab1-submit 的课程验收结果为 3/3。当前 Lab 3 已通过 Lab 1/2 回归、官方 badaccess 与 memcap、保护页、跨页拷贝、堆边界、后台并发与原版课程串口脚本。串口脚本的临时哑盘及 boot TIMEOUT 提示按官方 Lab 2 验收参考处理，--uart 自动准备并清理本次资源。
+
+真实页耗尽和 exec 失败回滚另有条件编译的启动自测，切换构建模式前先清理：
+
+```bash
+make clean
+make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy LAB3_SELFTEST=1
+python3 ../labs/lab3/test_lab3.py --selftest
+make clean
+```
+
+正式构建保持 LAB3_SELFTEST 关闭。各项实测数值、图纸和现场问答见 Lab 3 文档；历史 Lab 2 的复现使用 codex/lab2-acceptance，验收后返回 master。课程链接脚本的内核 RWX 加载段提示保留，具体约束与验证见设计文档。

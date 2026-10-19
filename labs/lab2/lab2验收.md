@@ -1,11 +1,13 @@
 # Lab 2 验收过程
 
-本次验收使用当前 `master` 上的 Lab 2 内核。打开 VS Code 下方的终端，按顺序操作。`hi`、`badecall` 等用户程序名在 QEMU 出现 `sh>` 后输入。
+当前 `master` 已继续到 Lab 3，原 Lab 2 命令仍通过回归。以下独立验收流程切到 `codex/lab2-acceptance`，复现包含退格和整行输入修复的 Lab 2 版本。`hi`、`badecall` 等用户程序名在 QEMU 出现 `sh>` 后输入。
 
-1. 进入个人内核目录，清理、编译并启动 QEMU：
+1. 打开 VS Code 终端，从仓库根目录切换到 Lab 2 验收分支，再清理、编译并启动 QEMU：
 
    ```bash
-   cd /Users/slumpyfufu/Desktop/Projects/OSpracticeA/2024302111239-kernel
+   cd /Users/slumpyfufu/Desktop/Projects/OSpracticeA
+   git switch codex/lab2-acceptance
+   cd 2024302111239-kernel
    make clean
    make CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy qemu
    ```
@@ -38,10 +40,18 @@
 
    ```bash
    cd ..
-   git rev-parse --verify refs/tags/lab2-submit
-   git archive --format=zip -o 提交-lab2-2024302111239.zip lab2-submit:2024302111239-kernel
+   git rev-parse --verify refs/heads/codex/lab2-acceptance
+   git archive --format=zip -o 提交-lab2-2024302111239.zip codex/lab2-acceptance:2024302111239-kernel
    ```
 
-   第一条 Git 命令显示提交哈希，第二条生成 `提交-lab2-2024302111239.zip`。`lab2-submit` 是退格修复前的原验收节点，这份归档保留该历史版本；要归档当前修复，需先把本轮改动提交，再从新提交导出。
+   第一条 Git 命令显示历史分支的提交哈希，第二条生成包含退格修复的 `提交-lab2-2024302111239.zip`。原 `lab2-submit` 标签仍保留修复前的验收节点。
+
+7. 在仓库根目录回到当前 Lab 3：
+
+   ```bash
+   git switch master
+   ```
+
+   `git switch master` 执行后恢复本轮 Lab 3 内核。分支切换前按上述步骤清理构建文件，工作区中的个人改动先保存为提交。
 
 现场问答还需解释 `ecall` 与 `sret`、个人缓冲区参数，以及在源码中指出中断向量切换和系统调用分发的位置。对应答案写在 [Lab 2 设计文档](./lab2设计文档.md) 的“三题问答”章节。

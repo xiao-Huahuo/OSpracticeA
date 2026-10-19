@@ -1,0 +1,41 @@
+@startuml
+!pragma layout smetana
+title Lab 3  vmmap 的提交与失败回滚
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName PingFang SC
+
+start
+:检查页对齐、范围和权限；
+预查目标区间的有效叶子项;
+if (参数合法且没有重复映射？) then (是)
+else (否)
+  :返回 -1，保持原页表;
+  stop
+endif
+
+while (还有待映射页？) is (是)
+  :walk 遍历到 L0；
+新建的中间项标记 PTE_NEW;
+  if (本页遍历成功？) then (是)
+    :写入本页叶子 PTE；
+推进到下一虚拟页;
+  else (否)
+    :walk 清除本次尚未完成路径的链接；
+刷新 TLB 后释放对应中间页;
+    :mapfinish 清除此前成功的本次叶子项；
+仅回收标记为 PTE_NEW 的中间页;
+    note right
+      旧映射与旧空表保持原样。
+      待映射物理页仍由调用方拥有，
+      vmmap 失败时由调用方归还。
+    end note
+    :sfence.vma；返回 -1;
+    stop
+  endif
+endwhile (否)
+
+:清除中间项上的 PTE_NEW；
+刷新 TLB，返回 0;
+stop
+@enduml

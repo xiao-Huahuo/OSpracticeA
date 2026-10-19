@@ -66,6 +66,11 @@ uartintr(void)
   while (uart[UART_LSR] & UART_LSR_DR) {
     int c = uart[UART_RHR];
     int erase;
+    if (c == 0x10) {
+      proc_dump_request();
+      proc_wakeup(input);
+      continue;
+    }
     if (c == '\r')
       c = '\n';
     erase = c == '\b' || c == '\x7f';
@@ -94,7 +99,10 @@ consolegetc(int block)
   int c;
 
   intr_off();
-  while (input_read == input_write) {
+  for (;;) {
+    proc_dump_poll();
+    if (input_read != input_write)
+      break;
     if (!block) {
       intr_on();
       return -1;

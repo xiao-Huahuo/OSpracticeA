@@ -2,7 +2,7 @@
 
 ## 验收过程
 
-1. 打开 VS Code 下方的终端。当前仓库已是 Lab 2，先暂时切到 Lab 1 提交时的版本：
+1. 打开 VS Code 下方的终端。当前仓库已是 Lab 3，先暂时切到 Lab 1 提交时的版本：
 
    ```bash
    cd /Users/slumpyfufu/Desktop/Projects/OSpracticeA
@@ -46,7 +46,7 @@
 
    脚本会自动开机和关闭 QEMU。通过时显示三行 `PASS`，最后是 **`RESULT: 3/3`**。它检查：第一行一字不差、两次开机输出相同、运行期间没有异常。另有 `INFO:throttle` 提示，检查学号节流代码。
 
-5. 检查结束，清理编译文件并回到现在的 Lab 2 版本：
+5. 检查结束，清理编译文件并回到现在的 Lab 3 版本：
 
    ```bash
    cd 2024302111239-kernel
@@ -55,5 +55,5 @@
    git switch master
    ```
 
-现场验收还会让你解释启动代码、4 KB 栈、为什么要给内核访问内存的权限，以及抽查一张 Lab 0 图。**`git switch master` 是最后一步，执行后你的日常代码就回到 Lab 2。**
+现场验收还会让你解释启动代码、4 KB 栈、为什么要给内核访问内存的权限，以及抽查一张 Lab 0 图。**`git switch master` 是最后一步，执行后你的日常代码就回到 Lab 3。**
 

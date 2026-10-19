@@ -34,6 +34,9 @@ kernel_main(void)
   kprintf("SELFTEST long=[%s]\n", LONG_BLOCK LONG_BLOCK LONG_BLOCK LONG_BLOCK
                                LONG_BLOCK LONG_BLOCK LONG_BLOCK LONG_BLOCK);
 
+#ifdef LAB3_SELFTEST
+  memtest();
+#endif
   trapinit();
   consoleinit();
   procinit();

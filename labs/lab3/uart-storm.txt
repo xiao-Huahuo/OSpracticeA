@@ -1,0 +1,28 @@
+# Run with the unmodified course inject_uart.py and a temporary 1 MB fs.img.
+SEND hi
+EXPECT hi: user program running, pid=
+SEND badecall
+EXPECT TEST-1 PASS
+SEND bufstorm
+WAIT 200
+SEND one
+WAIT 100
+SEND two
+WAIT 100
+SEND three
+WAIT 100
+SEND four
+EXPECT BUFSTORM lines=4 bytes=19
+SENDRAW xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+WAIT 500
+SEND
+WAIT 200
+REPEAT 3 hi
+WAIT 500
+EXPECT hi: user program running, pid=
+SEND spin
+EXPECT spin 1
+SENDRAW abc
+SEND
+WAIT 200
+EXPECT abc

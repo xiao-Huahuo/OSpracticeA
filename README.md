@@ -9,10 +9,10 @@
 | Lab 0 | 三张图已按命令主线重画，中文说明与本地 PlantUML 渲染通过 |
 | Lab 1 | 启动、串口输出、格式化自检和设计记录已完成；课程评测 `3/3` |
 | Lab 2 | 用户态陷入、系统调用、串口接收和 Shell 已接通；退格与逐字输入 `bufstorm` 通过 QEMU 测试 |
-| Lab 3 | V3.1 资料与课程 ABI 已接入，内存管理实验开发中 |
-| 最近验证 | 干净构建、`hi`／`badecall`／输入缓冲测试、时钟与 UART 中断、Lab 1 输出回归通过 |
+| Lab 3 | 物理页配额、Sv39 回滚、段权限、保护页、受控拷贝与 EAGER sbrk 完成；官方测试与失败自测通过 |
+| 最近验证 | 干净并行构建、Lab 3 官方测试与 OOM 回滚、原版串口脚本、Lab 1/2 回归及历史 Lab 2 验收通过 |
 | 运行环境 | Apple Silicon macOS，QEMU 11.1.1，Homebrew RISC-V ELF 工具链 |
-| 下一步 | 在通过验收的 Lab 2 内核上继续 Lab 3 内存管理 |
+| 下一步 | 在通过验收的 Lab 3 内核上继续 Lab 4 进程调度 |
 
 ## 构建与启动
 
@@ -52,7 +52,7 @@ OSpracticeA/
 │   │   ├── 2026-09-14.md             # 工作区建立与 Lab 0 记录
 │   │   ├── 2026-09-27.md             # Lab 1 验收与 Lab 2 增量包记录
 │   │   ├── 2026-09-28.md             # Lab 2 验收与 Lab 0 图纸重画
-│   │   └── 2026-10-19.md             # 实验资料归档与学习笔记
+│   │   └── 2026-10-19.md             # 资料归档、Lab 3 实现与验收记录
 │   └── 原始包/                       # 原始代码和课程材料的压缩备份
 │       ├── Archive.zip
 │       ├── os-course-labs.zip
@@ -62,6 +62,7 @@ OSpracticeA/
 │   ├── README                        # 当前内核目录树、稳定接口和运行方法
 │   ├── Makefile                      # 构建和 QEMU 启动入口
 │   ├── Makefile.upgrade              # Lab 2 用户程序内嵌规则，课程赠送件
+│   ├── build_user.py                 # Lab 3 派生链接脚本与 ELF 布局元数据
 │   ├── dump_pagetable-ABI.md          # Lab 3 页表输出规范，课程赠送件
 │   ├── dump-callpoint-ABI.md          # Lab 3 页表重放接入说明，课程赠送件
 │   ├── check_expect.py               # Banner 输出格式自检
@@ -80,9 +81,17 @@ OSpracticeA/
 │   ├── lab2/                         # Lab 2 设计、验收、陷入图源码和 PNG、测试
 │   │   ├── lab2-实验说明书-学生版.docx
 │   │   └── lab2-验收参考.docx
-│   └── lab3/                         # Lab 3 实验说明书，待开发
+│   └── lab3/                         # Lab 3 内存管理设计与验收
 │       ├── lab3-实验说明书-学生版-V3.1.docx
-│       └── lab3.md                   # 实施计划、要求与验收对应表
+│       ├── lab3.md                   # 实施计划、要求与验收对应表
+│       ├── lab3设计文档.md            # 页所有权、映射事务、布局与现场问答
+│       ├── lab3验收.md                # 手动演示、失败自测与回归命令
+│       ├── 01-用户地址空间.puml        # 首个 sh 的页表和权限图源
+│       ├── 01-用户地址空间.png         # 地址空间图
+│       ├── 02-映射回滚.puml            # 页表事务与失败清理图源
+│       ├── 02-映射回滚.png             # 回滚流程图
+│       ├── test_lab3.py              # QEMU 内存、陷阱与原版串口测试
+│       └── uart-storm.txt            # 官方串口脚本的测试会话
 ├── xv6-riscv/                        # 完整的 xv6 RISC-V 参考源码
 │   ├── kernel/                       # 内核源码
 │   ├── user/                         # 用户程序与用户态库
@@ -100,3 +109,5 @@ OSpracticeA/
 ```
 
 其中，日常完成实验时使用 `docs/` 查看公共课程资料，在 `labs/labN/` 查看对应实验说明书、设计图、笔记、测试记录和报告，并在 `2024302111239-kernel/` 中逐轮开发操作系统。`xv6-riscv/` 用于阅读参考实现，`os-course-labs/` 用于生成和检查课程实验材料。
+
+Lab 3 的操作顺序见 [验收文档](./labs/lab3/lab3验收.md)，实现依据见 [设计文档](./labs/lab3/lab3设计文档.md)。历史 Lab 2 使用 `codex/lab2-acceptance` 分支独立验收，具体切换与返回步骤见 [Lab 2 验收文档](./labs/lab2/lab2验收.md)。

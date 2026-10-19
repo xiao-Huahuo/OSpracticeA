@@ -30,7 +30,7 @@ start(void)
   w_mideleg(r_mideleg() | MIDELEG_SUPERVISOR);
   w_stvec((uint64)strap);
 
-  /* Physical addresses remain directly usable until Lab 3 adds paging. */
+  /* Keep physical access until kernel_main installs its Sv39 table. */
   w_satp(0);
   sfence_vma();
 
@@ -39,7 +39,7 @@ start(void)
   w_pmpcfg0(0xf);
 
   /* Expose time and the S-mode timer comparator for Lab 2 ticks. */
-  w_menvcfg(r_menvcfg() | MENVCFG_STCE);
+  w_menvcfg(r_menvcfg() | MENVCFG_STCE | MENVCFG_ADUE);
   w_mcounteren(r_mcounteren() | 2);
   w_stimecmp(r_time() + 1000000ULL * LAB2_TICK);
 

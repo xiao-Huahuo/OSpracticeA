@@ -50,23 +50,23 @@ trapinit(void)
 void
 usertrap(void)
 {
+  w_stvec((uint64)kernelvec);
   struct proc *p = myproc();
   int interrupt;
-
-  w_stvec((uint64)kernelvec);
   p->trapframe->epc = r_sepc();
   if (r_scause() == 8) {
     p->trapframe->epc += 4;
     intr_on();
     syscall();
   } else if ((interrupt = devintr()) == 0) {
-    kprintf("lab2: user trap cause=%lx va=%lx\n", r_scause(), r_stval());
+    kprintf("lab3: user trap pid=%d cause=%lx va=%lx\n", p->pid, r_scause(), r_stval());
     p->killed = 1;
   } else if (interrupt == 2) {
     proc_yield();
   }
   if (p->killed)
     proc_exit(-1);
+  proc_dump_poll();
   usertrapret();
 }
 

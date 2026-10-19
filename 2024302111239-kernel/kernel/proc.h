@@ -27,12 +27,16 @@ struct proc {
   pagetable_t pagetable;
   struct trapframe *trapframe;
   void *kstack;
-  uint64 sz;
+  /* Owned by this process in kernel context; heap_start bounds sbrk shrink. */
+  uint64 sz, heap_start;
   struct context context;
 };
 
 struct proc *myproc(void);
 void procinit(void);
+uint64 proc_sbrk(int n);
+void proc_dump_request(void);
+void proc_dump_poll(void);
 void scheduler(void) __attribute__((noreturn));
 void proc_yield(void);
 void proc_sleep(void *chan);

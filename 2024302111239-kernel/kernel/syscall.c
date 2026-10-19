@@ -10,6 +10,8 @@
 #include "vmcore.h"
 #include "proc.h"
 
+#define WRITE_CHUNK 128
+
 static uint64
 argraw(int index)
 {
@@ -35,43 +37,9 @@ argaddr(int index)
 }
 
 static int
-copyinstr(char *dst, uint64 va, uint64 max)
-{
-  pagetable_t table = myproc()->pagetable;
-  for (uint64 i = 0; i < max; i++) {
-    uint64 pa;
-    if (va + i < va)
-      return -1;
-    pa = vmaddr(table, va + i, 0);
-    if (pa == 0)
-      return -1;
-    dst[i] = *(char *)pa;
-    if (dst[i] == 0)
-      return 0;
-  }
-  return -1;
-}
-
-static int
 argstr(int index, char *dst, uint64 max)
 {
-  return copyinstr(dst, argaddr(index), max);
-}
-
-static int
-copyout(uint64 va, const char *src, uint64 count)
-{
-  pagetable_t table = myproc()->pagetable;
-  for (uint64 i = 0; i < count; i++) {
-    uint64 pa;
-    if (va + i < va)
-      return -1;
-    pa = vmaddr(table, va + i, 1);
-    if (pa == 0)
-      return -1;
-    *(char *)pa = src[i];
-  }
-  return 0;
+  return copyinstr(myproc()->pagetable, dst, argaddr(index), max);
 }
 
 static int
@@ -88,9 +56,8 @@ sys_read(void)
     return 0;
   if (addr >= p->sz || (uint64)count > p->sz - addr)
     return -1;
-  for (int i = 0; i < count; i++)
-    if (vmaddr(p->pagetable, addr + i, 1) == 0)
-      return -1;
+  if (vmcheck(p->pagetable, addr, count, 1) < 0)
+    return -1;
 
   /* Single-byte readers keep stream delivery; bulk reads finish a line. */
   while (used < count) {
@@ -104,7 +71,7 @@ sys_read(void)
       continue;
     }
     ch = (char)c;
-    if (copyout(addr + used, &ch, 1) < 0)
+    if (copyout(p->pagetable, addr + used, &ch, 1) < 0)
       return -1;
     used++;
     if (ch == '\n')
@@ -126,11 +93,18 @@ sys_write(void)
     return 0;
   if (addr >= p->sz || (uint64)count > p->sz - addr)
     return -1;
-  for (int i = 0; i < count; i++) {
-    uint64 pa = vmaddr(p->pagetable, addr + i, 0);
-    if (pa == 0)
-      return i ? i : -1;
-    consoleputc(*(char *)pa);
+  if (vmcheck(p->pagetable, addr, count, 0) < 0)
+    return -1;
+  char buffer[WRITE_CHUNK];
+  for (int used = 0; used < count;) {
+    int n = count - used;
+    if (n > sizeof(buffer))
+      n = sizeof(buffer);
+    if (copyin(p->pagetable, buffer, addr + used, n) < 0)
+      return -1;
+    for (int i = 0; i < n; i++)
+      consoleputc(buffer[i]);
+    used += n;
   }
   return count;
 }
@@ -150,12 +124,10 @@ sys_wait(void)
   uint64 va = argaddr(0);
   int status, pid;
 
-  if (va && (va + sizeof(status) - 1 < va ||
-             vmaddr(myproc()->pagetable, va, 1) == 0 ||
-             vmaddr(myproc()->pagetable, va + sizeof(status) - 1, 1) == 0))
+  if (va && vmcheck(myproc()->pagetable, va, sizeof(status), 1) < 0)
     return -1;
   pid = proc_wait(va ? &status : 0);
-  if (pid > 0 && va && copyout(va, (char *)&status, sizeof(status)) < 0)
+  if (pid > 0 && va && copyout(myproc()->pagetable, va, &status, sizeof(status)) < 0)
     return -1;
   return pid;
 }
@@ -164,7 +136,7 @@ void
 syscall(void)
 {
   struct proc *p = myproc();
-  int result = -1;
+  uint64 result = (uint64)-1;
 
   switch (p->trapframe->a7) {
   case SYS_fork: result = proc_fork(); break;
@@ -173,6 +145,7 @@ syscall(void)
   case SYS_read: result = sys_read(); break;
   case SYS_exec: result = sys_exec(); break;
   case SYS_getpid: result = p->pid; break;
+  case SYS_sbrk: result = proc_sbrk(argint(0)); break;
   case SYS_write: result = sys_write(); break;
   default: break;
   }
