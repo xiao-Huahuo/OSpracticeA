@@ -39,6 +39,7 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 ├── check_expect.py           # 个性化 Banner 格式检查
 ├── expect_banner.txt         # Lab 1 预期 Banner 首行
 ├── 我的参数.txt               # 学号派生参数的可读清单
+├── 个人理解.md                # 启动过程的个人学习笔记
 ├── support/
 │   └── inject_uart.py        # Lab 2 串口输入测试工具，课程赠送件
 ├── tests/

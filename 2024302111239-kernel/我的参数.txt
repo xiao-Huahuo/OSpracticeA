@@ -1,9 +1,9 @@
 学号 2024302111239 的个性化参数(与各实验说明书公式一致)
 ==================================================
 LAB1_BANNER_PROTOCOL       = 0      0=明文+换行 1=每字节后'.' 2=整段后回显校验和
-LAB1_STACK_KB              = 4      内核栈大小(KB)
+LAB1_STACK_KB              = 4      内核栈大小(KB)~
 LAB2_TICK                  = 1      时间片 tick
-LAB2_BUF_SEMANTICS         = 1      0=行缓冲 1=字符流
+LAB2_BUF_SEMANTICS         = 1      0=行`缓冲 1=字符流
 LAB2_BUF_SIZE              = 128    输入缓冲区字节
 LAB3_ALLOC_ORDER           = 0      0=升序 1=降序 2=中点
 LAB3_GUARD_PAGES           = 2      每进程 guard 页数

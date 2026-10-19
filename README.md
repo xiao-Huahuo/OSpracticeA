@@ -9,6 +9,7 @@
 | Lab 0 | 三张图已按命令主线重画，中文说明与本地 PlantUML 渲染通过 |
 | Lab 1 | 启动、串口输出、格式化自检和设计记录已完成；课程评测 `3/3` |
 | Lab 2 | 用户态陷入、系统调用、串口接收和 Shell 已接通；退格与逐字输入 `bufstorm` 通过 QEMU 测试 |
+| Lab 3 | 实验说明书 V3.1 已归档，内存管理实验待开发 |
 | 最近验证 | 干净构建、`hi`／`badecall`／输入缓冲测试、时钟与 UART 中断、Lab 1 输出回归通过 |
 | 运行环境 | Apple Silicon macOS，QEMU 11.1.1，Homebrew RISC-V ELF 工具链 |
 | 下一步 | 在通过验收的 Lab 2 内核上继续 Lab 3 内存管理 |
@@ -44,16 +45,14 @@ OSpracticeA/
 │   ├── 05-学生须知.docx
 │   ├── 06-学生环境安装指引.docx
 │   ├── 07-学生无gdb调试手册.docx
-│   ├── lab0-实验说明书-学生版.docx
-│   ├── lab1-实验说明书-学生版.docx
-│   ├── lab2-实验说明书-学生版.docx
 │   ├── 实验导学授课大纲.docx
 │   ├── 开学第一课-第0课与lab0.pptx
 │   ├── change_history/               # 按日期维护的项目变更记录
 │   │   ├── README.md                 # 变更日期索引
 │   │   ├── 2026-09-14.md             # 工作区建立与 Lab 0 记录
 │   │   ├── 2026-09-27.md             # Lab 1 验收与 Lab 2 增量包记录
-│   │   └── 2026-09-28.md             # Lab 2 验收与 Lab 0 图纸重画
+│   │   ├── 2026-09-28.md             # Lab 2 验收与 Lab 0 图纸重画
+│   │   └── 2026-10-19.md             # 实验资料归档与学习笔记
 │   └── 原始包/                       # 原始代码和课程材料的压缩备份
 │       ├── Archive.zip
 │       ├── os-course-labs.zip
@@ -66,14 +65,21 @@ OSpracticeA/
 │   ├── check_expect.py               # Banner 输出格式自检
 │   ├── expect_banner.txt             # Lab 1 预期 Banner
 │   ├── 我的参数.txt                   # 学号派生的各实验参数
+│   ├── 个人理解.md                    # 启动过程的个人学习笔记
 │   ├── user/                          # Lab 2 用户程序、赠送库与本地输入钩子
 │   ├── tests/                         # Lab 2 官方用户态测试
 │   └── support/                       # Lab 2 串口输入测试工具
 ├── labs/                             # 各实验的文档材料
 │   ├── 基础知识.md                    # 操作系统基础知识笔记
 │   ├── lab0/                         # Lab 0 三张图的 PlantUML 源码和 PNG、分析与报告
+│   │   └── lab0-实验说明书-学生版.docx
 │   ├── lab1/                         # Lab 1 设计、验收、两张图的源码和 PNG、测试
-│   └── lab2/                         # Lab 2 设计、验收、陷入图源码和 PNG、测试
+│   │   └── lab1-实验说明书-学生版.docx
+│   ├── lab2/                         # Lab 2 设计、验收、陷入图源码和 PNG、测试
+│   │   ├── lab2-实验说明书-学生版.docx
+│   │   └── lab2-验收参考.docx
+│   └── lab3/                         # Lab 3 实验说明书，待开发
+│       └── lab3-实验说明书-学生版-V3.1.docx
 ├── xv6-riscv/                        # 完整的 xv6 RISC-V 参考源码
 │   ├── kernel/                       # 内核源码
 │   ├── user/                         # 用户程序与用户态库
@@ -90,4 +96,4 @@ OSpracticeA/
 └── monpeek.py                        # 无 GDB 时查看 QEMU 寄存器状态
 ```
 
-其中，日常完成实验时使用 `docs/` 查看实验说明，在 `2024302111239-kernel/` 中逐轮开发操作系统，并把每轮的设计图、笔记、测试记录和报告放进 `labs/labN/`。`xv6-riscv/` 用于阅读参考实现，`os-course-labs/` 用于生成和检查课程实验材料。
+其中，日常完成实验时使用 `docs/` 查看公共课程资料，在 `labs/labN/` 查看对应实验说明书、设计图、笔记、测试记录和报告，并在 `2024302111239-kernel/` 中逐轮开发操作系统。`xv6-riscv/` 用于阅读参考实现，`os-course-labs/` 用于生成和检查课程实验材料。
