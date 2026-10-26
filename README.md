@@ -31,6 +31,8 @@ QEMU 启动后，按 `Control+A`，松开后再按小写 `x` 退出。异常日�
 ```text
 OSpracticeA/
 ├── README.md                         # 项目说明
+├── Lab0-Lab3验收汇总.txt             # Lab 0～3 四份验收资料的原文汇总
+├── Lab0-Lab3验收汇总.pdf             # 四份 Markdown 排版生成的 A4 PDF
 ├── .gitignore                       # Git 忽略规则
 ├── .vscode/                         # 当前项目的 VS Code 设置
 │   └── settings.json                # PlantUML 本地 Java 与实时预览配置
