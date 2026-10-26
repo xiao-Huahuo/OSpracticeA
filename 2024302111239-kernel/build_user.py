@@ -52,8 +52,12 @@ def build(args: argparse.Namespace) -> None:
     linker = directory / "user.ld"
     linker.write_text(script, encoding="utf-8")
     objects = []
-    for source in [f"user/{name}.c", "user/ulib.c", "user/printf.c",
-                   "user/usys.S", "user/common.c"]:
+    sources = [f"user/{name}.c", "user/ulib.c", "user/printf.c",
+               "user/usys.S", "user/common.c"]
+    # 课程测试共用采样函数；仅给 Lab 4 测试链接，避免改变旧用户程序的映像布局。
+    if name in ("bench", "lottery_test", "stride_test"):
+        sources.append("user/lab4_common.c")
+    for source in sources:
         obj = directory / (Path(source).stem + ".o")
         subprocess.run(shlex.split(args.cc) + shlex.split(args.flags) +
                        ["-Iuser", "-c", source, "-o", str(obj)], check=True)

@@ -36,6 +36,8 @@ user-flat/sh.bin: override LD += --wrap=gets
 user-flat/sh.bin: user/common.c
 
 UPROGS += badecall bufstorm inputcheck badptr badaccess memcap vmcheck bgspin
+# Lab 4 三个课程测试进入现有内嵌程序表；个人 Shell 的 common.c 保持退格钩子职责。
+UPROGS += bench lottery_test stride_test
 kernel/userimg.S: user-flat/badecall.bin user-flat/bufstorm.bin \
                   user-flat/inputcheck.bin user-flat/badptr.bin
 
@@ -55,6 +57,8 @@ user-flat/badaccess.bin: tests/badaccess.c
 user-flat/memcap.bin: tests/memcap.c
 user-flat/badecall.bin: tests/badecall.c
 user-flat/bufstorm.bin: tests/bufstorm.c
+# 课程测试公共源码另存为 lab4_common.c，避免覆盖个人 user/common.c。
+user-flat/bench.bin user-flat/lottery_test.bin user-flat/stride_test.bin: user/lab4_common.c user/common.h
 kernel/userimg.S: $(USER_BINS)
 kernel/userlayout.S: $(USER_BINS) build_user.py
 	python3 build_user.py --layout $(UPROGS)
