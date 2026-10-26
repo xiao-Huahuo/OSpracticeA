@@ -76,7 +76,7 @@ satp 由 MODE=8 与根页表物理页号拼成。内核安装页表后刷新 TLB
 
 进程新增 `heap_start`，与 `sz` 一同由进程模块维护。exec 设定初始堆边界，fork 原样继承，sbrk 仅修改 sz，回收进程时两字段归零。sz 表示字节边界，叶子页按向上取整的页边界管理；收缩到半页时保留仍含有效字节的最后一页，后续完整释放再分配得到清零页。
 
-sbrk 正增量即时分配并映射所有新增页，成功后更新 sz；配额耗尽返回 `-1`，回收本次页与中间表，sz 保持原值。负增量受 heap_start 限制，零增量直接返回当前边界。本轮统一使用 EAGER 行为。
+sbrk 正增量即时分配并映射所有新增页，成功后更新 sz；配额耗尽返回 `-1`，回收本次页与中间表，sz 保持原值。负增量受 heap_start 限制，零增量返回当前边界。本轮统一使用 EAGER 行为。赠送用户库直接返回系统调用结果，v2 包内 `memcap` 把非零增量的返回指针当作新增区域起点，因此当前实现成功时返回旧边界。v2 能力目标中的“返回新边界”与随包测试的用法冲突；V3.1 说明书明确规定的是零增量返回当前边界。
 
 fork 为每个有效用户页分配独立物理页，并保留父页的读写执行权限；遇到 guard 空洞跳过。子进程单独申请 trapframe、内核栈及根页表，高地址 trapframe 指向子进程自身，跳板仍共享。任一步骤失败则销毁本次子空间，父空间保持原样。
 
@@ -118,6 +118,6 @@ copyin 按目标进程的页表翻译用户虚拟地址，并校验 U 和读取�
 
 `lab3-start` 指向增量包合并提交，`codex/lab2-acceptance` 保留含退格修复的 Lab 2 验收内核。定位历史回归时可在工作区干净后执行 `git bisect start lab3-submit codex/lab2-acceptance`，按同一失败用例判定 good/bad，结束后执行 `git bisect reset`。
 
-仓库中的 Lab 3 ZIP 早于 V3.1 提到的 v2 覆盖件，包内只有 ABI 与官方测试。现有 trampoline 包装已设置可执行属性和页对齐，riscv.h 的 CSR 函数已有 static inline；本轮复用这些代码，并以非零跳板链接符号、编译和实跑核验所需行为。
+仓库原有 Lab 3 ZIP 早于 V3.1 配套的 v2 增量包。本次从用户提供的 v2 包原样接入 `kernel/riscv.h`、`kernel/trampoline.S`、`dump_pagetable-ABI.md` 和 `tests/README-tests.md`；已有调用点规范与官方测试原字节一致。官方跳板现在自行声明 AX 节并按 4 KB 对齐，个人 `trampoline_wrap.S` 只提供 `trampoline_end`；`riscv.h` 的 include guard 允许重复包含。字节比较、重复包含编译、节属性、链接符号与 QEMU 回归均已核对。
 
 首次构建遗漏追加用户程序的依赖，已在个人 Makefile 补齐全部 USER_BINS；图源中的换行转义问题已在本地渲染时修正。内核文件均小于 800 行，新增函数均小于 80 行，复审保留现有模块边界及单一状态来源。

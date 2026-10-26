@@ -1,7 +1,5 @@
-/*
- * S-mode trap dispatch. User traps arrive through the unchanged trampoline;
- * kernel interrupts use kernelvec on the active process kernel stack.
- */
+/* S 态陷入分发：用户陷入经官方跳板切入，内核中断经 kernelvec 进入，二者使用不同现场保存路径。
+ * 本文件根据 scause 区分系统调用、设备中断和非法访存，并为返回用户态准备控制寄存器与跳板参数。 */
 #include "types.h"
 #include "riscv.h"
 #include "memlayout.h"
@@ -10,16 +8,22 @@
 #include "vmcore.h"
 #include "proc.h"
 
+/* 汇编标号是链接后的地址：trampoline 是页起点，uservec/userret 是页内入口。
+ * 用“高地址公共映射+入口相对偏移”计算跳板 VA，使切换用户/内核页表时仍可连续取指。 */
 extern char trampoline[], uservec[], userret[];
 extern void kernelvec(void);
 extern void syscall(void);
 
+/* scause 最高位置 1 表示中断，低位 9/5 分别为 S 态外部/时钟中断；返回 1/2 供上层区分。
+ * 返回 0 表示不属于已处理设备事件，由调用方决定将用户进程终止还是报告内核异常。 */
 static int
 devintr(void)
 {
   uint64 cause = r_scause();
 
   if (cause == ((1ULL << 63) | 9)) {
+    /* 读 PLIC claim 领取中断号，UART 中断交给 uartintr 取字符；处理完将同一 IRQ 写回完成寄存器。
+     * 领取与完成配对，控制器才能继续投递该设备的后续事件，volatile 保证真实硬件访存。 */
     volatile uint32 *claim = (volatile uint32 *)PLIC_SCLAIM(0);
     int irq = *claim;
     if (irq == UART0_IRQ)
@@ -29,12 +33,16 @@ devintr(void)
     return 1;
   }
   if (cause == ((1ULL << 63) | 5)) {
+    /* 时钟到期后重新设置比较值，时间间隔读取 LAB2_TICK；返回专用标识 2，使用户陷入路径可触发让出。
+     * 这里访问时间 CSR 而非 CLINT MMIO，因此内核页表无需为本时钟路径额外映射 CLINT。 */
     w_stimecmp(r_time() + 1000000ULL * LAB2_TICK);
     return 2;
   }
   return 0;
 }
 
+/* 初始化内核向量和 UART 外部中断路由，再在 sie 中开放外部/时钟中断来源。
+ * 来源使能与 sstatus 的总开关分开；实际全局开关随调度、临界区和 sret 返回控制。 */
 void
 trapinit(void)
 {
@@ -47,6 +55,8 @@ trapinit(void)
   w_sie(r_sie() | SIE_SEIE | SIE_STIE);
 }
 
+/* 用户陷入后第一步切 stvec 到 kernelvec，防止内核执行期间再次中断时错误覆盖用户 trapframe。
+ * 先保存用户 sepc，再分流 ecall、设备和非法访存；完成后检查终止标记并准备返回当前用户现场。 */
 void
 usertrap(void)
 {
@@ -54,22 +64,30 @@ usertrap(void)
   struct proc *p = myproc();
   int interrupt;
   p->trapframe->epc = r_sepc();
+  /* U 态 ecall 的原因码为 8，sepc 指向 ecall 本身，因此系统调用只在这里将 epc 加 4。
+   * 现场已保存且向量已切好后才打开中断，让可能阻塞的系统调用执行期间设备仍能响应。 */
   if (r_scause() == 8) {
     p->trapframe->epc += 4;
     intr_on();
     syscall();
+  /* 非 ecall 先交设备分发，未识别的用户异常打印原因/地址并标记 killed，结束用户进程而保留内核运行。
+   * 时钟事件可 yield 让其他就绪进程运行；时钟和外设返回保留原 epc，不套用系统调用的加 4。 */
   } else if ((interrupt = devintr()) == 0) {
     kprintf("lab3: user trap pid=%d cause=%lx va=%lx\n", p->pid, r_scause(), r_stval());
     p->killed = 1;
   } else if (interrupt == 2) {
     proc_yield();
   }
+  /* 异常进程在返回用户态前退出，正常进程可在当前内核上下文处理 Control+P 的观测请求。
+   * 最后统一走 usertrapret，避免各分支遗漏页表、向量或权限状态的恢复步骤。 */
   if (p->killed)
     proc_exit(-1);
   proc_dump_poll();
   usertrapret();
 }
 
+/* 内核中断保存在 kernelvec 申请的内核栈帧中，此处另存 sepc/sstatus，处理设备后原样恢复。
+ * 内核代码的非设备异常意味着内部故障，打印并停住以保留现场；这里不把内核故障当用户错误返回。 */
 void
 kerneltrap(void)
 {
@@ -85,6 +103,8 @@ kerneltrap(void)
   w_sstatus(status);
 }
 
+/* 准备从 S 态返回 U 态：关闭中断、指定下次 uservec 向量，填入该进程专属的内核返回环境。
+ * 设置 sepc 与 sstatus 后经同址跳板切换 satp；内核 C 代码不能在失去自身映射后继续顺序执行。 */
 void
 usertrapret(void)
 {
@@ -93,6 +113,8 @@ usertrapret(void)
   uint64 entry = TRAMPOLINE + ((uint64)uservec - (uint64)trampoline);
   uint64 ret = TRAMPOLINE + ((uint64)userret - (uint64)trampoline);
 
+  /* 先关闭中断再把 stvec 指向用户入口，避免尚在内核栈/页表上执行时走入用户陷入保存流程。
+   * kernel_sp 使用当前进程自己的栈顶，kernel_satp/trap/hartid 供下次跳板切回内核时恢复环境。 */
   intr_off();
   w_stvec(entry);
   p->trapframe->kernel_satp = vmsatp(vmkernel_table());
@@ -100,6 +122,8 @@ usertrapret(void)
   p->trapframe->kernel_trap = (uint64)usertrap;
   p->trapframe->kernel_hartid = 0;
   status = r_sstatus();
+  /* 清 SPP 让 sret 返回 U 态，置 SPIE 让返回后的中断开启，sepc 指向保存的用户继续执行位置。
+   * 最后调用高地址 userret，汇编负责 fence.i、切页表、恢复寄存器并 sret；函数参数是用户 satp。 */
   status &= ~SSTATUS_SPP;
   status |= SSTATUS_SPIE;
   w_sstatus(status);

@@ -8,9 +8,9 @@ skinparam nodesep 18
 skinparam ranksep 22
 
 package "① 进程表" {
-  rectangle "init\nstate：睡眠或可运行\nparent：无\npagetable：PT_init，sz：自己的大小\nofile[0..2]：控制台" as Init
+  rectangle "init\nstate：SLEEPING，在 wait 等 Shell\nparent：无\npagetable：PT_init，sz：自己的大小\nofile[0..2]：控制台" as Init
   rectangle "Shell\nstate：在 wait 中睡眠\nparent：init\npagetable：PT_sh，sz：Shell 的大小\nofile[0..2]：控制台" as Sh
-  rectangle "echo\nstate：RUNNING，准备返回用户态\nparent：Shell\npagetable：PT_echo，sz：新映像和栈\nofile[0..2]：沿用控制台\ntrapframe：TF_echo，epc 是 echo 入口" as E
+  rectangle "echo\nstate：RUNNING，准备返回用户态\nparent：Shell\npagetable：PT_echo，sz：新映像和栈\nofile[0..2]：沿用控制台\ntrapframe：TF_echo，epc 指向 start" as E
   E --> Sh : parent
   Sh --> Init : parent
 }

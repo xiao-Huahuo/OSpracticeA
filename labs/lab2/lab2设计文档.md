@@ -1,6 +1,6 @@
 # Lab 2 设计文档：陷入、中断与键盘输入
 
-本笔记以 `lab2-submit` 为基础，记录 Lab 2 内核的陷入、中断与键盘输入实现，含后续退格修复；独立复现使用 `codex/lab2-acceptance`，当前 master 已继续到 Lab 3。复现运行结果时使用 [lab2验收.md](./lab2验收.md)。课程赠送的 `trampoline.S`、用户库、用户程序和调用号头文件保持原样；个人代码接入陷入分发、系统调用、输入缓冲与进程运行，并补上手动输入的退格与整行读取。
+本笔记以 `lab2-submit` 为基础，记录 Lab 2 内核的陷入、中断与键盘输入实现，含后续退格修复；当前内核已继续到 Lab 3，现场按 [lab2验收.md](./lab2验收.md) 使用当前代码复现。课程赠送的 `trampoline.S`、用户库、用户程序和调用号头文件保持原样；个人代码接入陷入分发、系统调用、输入缓冲与进程运行，并补上手动输入的退格与整行读取。
 
 ## 要求、实现位置与检查方式
 
@@ -69,9 +69,9 @@
 
 ### 第三题：到哪里指出中断向量切换和系统调用分发？
 
-- `kernel/trap.c` 第 44 行在 `trapinit` 中设置初始 `stvec=kernelvec`。进入 `usertrap` 后，第 56 行再次将 `stvec` 切到 `kernelvec`，让内核执行期间到来的中断使用内核入口。返回用户态前，第 96 行先关中断，第 97 行才把 `stvec` 切回高地址的 `uservec`；接着设置 trapframe 中的内核栈、内核页表，以及 `sepc` 和 `sstatus`。这几个步骤决定下一次陷入能否找到与当前页表相配的入口。
-- `kernel/trap.c` 第 58 至 61 行识别用户 `ecall`、推进保存的返回地址并调用 `syscall()`。若为时钟或 UART 中断，`devintr` 走设备分支。这样在现场可以从同一个入口指出“系统调用”和“设备中断”各在哪里分流。
-- `kernel/syscall.c` 的 `syscall` 函数从第 157 行开始。第 161 行先把结果设为 `-1`，第 163 行读取 trapframe 的 `a7` 并进入 `switch`，第 164 至 170 行处理已实现的调用，第 173 行把结果写回 `a0`。未知号码走默认分支，保留 `-1`，因此 `badecall` 收到错误码而内核继续运行。以上行号保留 Lab 2 时的定位记录；切到 `codex/lab2-acceptance` 后以同名函数核对源码，当前 master 的 Lab 3 行号已经变化。
+- `kernel/trap.c` 的 `trapinit` 设置初始 `stvec=kernelvec`；`usertrap` 进入内核后也切到 `kernelvec`。`usertrapret` 先关中断，再把 `stvec` 切回高地址的 `uservec`，并设置 trapframe 中的内核栈、内核页表、`sepc` 和 `sstatus`。
+- 同一文件的 `usertrap` 识别用户 `ecall`、推进保存的返回地址并调用 `syscall()`；时钟或 UART 中断则交给 `devintr`。现场沿这两个分支说明系统调用和设备中断的分流。
+- `kernel/syscall.c` 的 `syscall()` 先把结果设为 `-1`，再读取 trapframe 的 `a7` 并按调用号分发，最后把结果写回 `a0`。未知号码保留 `-1`，所以 `badecall` 收到错误码而内核继续运行；现场以函数名定位当前代码，避免使用历史行号。
 
 ## 既有验证记录
 

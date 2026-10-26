@@ -1,35 +1,61 @@
-# Lab 0：先看懂一条命令怎么跑
+# Lab 0：`echo hi` 从输入到退出
 
-Lab 0 不要求写内核代码。我选了参考 xv6 中的 `echo hi`：从 Shell 等键盘输入，到终端出现 `hi`，把途中经过的进程、内核和设备画清楚。三张图分别看“事情按什么顺序发生”“`exec` 后还留下什么”“时钟打断程序后怎样回去”。图里只写主线；函数细节可以沿着下面的源码路径继续查。
+Lab 0 以三张图验收，采用仓库根目录下的 `xv6-riscv/` 参考内核：Shell 等待输入 `echo hi`，子进程输出 `hi` 和换行，随后 Shell 回收子进程。三张图分别给出执行顺序、`exec` 后的数据结构截面、一次时钟中断；检查范围以[实验说明书](./lab0-实验说明书-学生版.docx)为准。下文所有源码路径都从仓库根目录起算。
 
-## 图 1：Shell 执行 echo hi
+## 图 1：命令怎样运行
 
-[打开时序图源码](./01-echo命令生命周期.puml)；[查看 PNG](./01-echo命令生命周期.png)
+[查看时序图](./01-echo命令生命周期.png)｜[编辑图源](./01-echo命令生命周期.puml)
 
-先沿箭头看 `read → fork → exec → write → exit`。Shell 等输入时进入内核并睡眠；UART 收到回车后把它唤醒。Shell 创建子进程，自己在 `wait` 中等着；子进程装入 echo，向终端写出 `hi` 和换行，退出后由 Shell 回收。
+1. Shell 的 `getcmd` 调用 `gets`，`gets` 每次用 `read(0, &c, 1)` 取一个字符。系统调用经过 `ecall → uservec → usertrap → syscall → sys_read → fileread → consoleread`，CPU 从 U 态进入 S 态，栈从 Shell 用户栈换成 Shell 内核栈。输入缓冲为空时，`consoleread` 持有 `cons.lock` 检查条件，登记等待通道 `&cons.r`，释放锁后调用 `sleep`；Shell 进入 `SLEEPING`，`sched` 切到调度器栈。
 
-图上方标了用户态使用用户栈，系统调用使用当前进程的内核栈，睡眠后调度器使用自己的栈。需要保护输入缓冲时持有 `cons.lock`；切换进程时短暂持有进程锁。图中关于“先登记等待、再放开控制台锁”的批注，是我读 `consoleread` 和 `sleep_prepare` 时最容易漏掉的顺序。
+2. UART 收到键盘字符后，经 `uartintr → consoleintr` 回显并写入控制台缓冲。`consoleintr` 持有 `cons.lock`；收到回车时公布整行并以 `wakeup(&cons.r)` 唤醒 Shell，Shell 变为 `RUNNABLE`。先登记等待再释放 `cons.lock`，使这段交接中的回车也能被唤醒逻辑看见。调度器重新选中 Shell 后，`read` 把 `echo hi\n` 交给 `gets`。
 
-## 图 2：exec 刚结束的快照
+3. Shell 解析命令并调用 `fork`。`kfork` 复制用户内存和现场，在子进程 trapframe 中把返回值 `a0` 设为 0；父进程得到子 PID，然后进入 `wait → kwait` 等待。此图选取父进程已睡眠、子进程随后得到 CPU 的执行顺序；进程切换短暂持有 `p->lock`，调度器运行在自己的栈上。
 
-[打开数据结构图源码](./02-exec后核心数据结构快照.puml)；[查看 PNG](./02-exec后核心数据结构快照.png)
+4. 子进程的 `runcmd` 调用 `exec("echo", ["echo", "hi"])`。`kexec` 从 ELF 建立新的用户页表与用户栈，把 `trapframe->epc` 改为用户入口 `start`、`sp` 改为新栈顶，再释放旧页表。子进程继续用原 PID、`parent` 和打开的文件描述符；返回 U 态后先运行 `start`，再由它调用 `echo.main`。
 
-这张图停在 echo 即将执行第一条用户指令之前。左边是 `init ← Shell ← echo` 的父子关系。Shell 正等在 `wait`，echo 还在内核里准备返回用户态。`exec` 换掉了 echo 的程序和页表，进程号、父进程关系与打开的控制台文件仍沿用原来的值。
+5. `echo.c` 对 `hi` 和换行分别调用一次 `write(1, ...)`。两次输出都沿 `sys_write → filewrite → consolewrite → uartwrite` 到 UART；`uartwrite` 用的是发送睡眠锁 `tx_lock`，这条输出路径没有持有控制台输入的自旋锁。echo 随后调用 `exit(0)`；`kexit` 关闭它的文件引用、将进程标为 `ZOMBIE` 并唤醒 Shell，`kwait` 回收子进程，Shell 回到下一次读命令。
 
-中间从 L2 根页表分成低地址和高地址两支。低地址标了代码、数据、堆起点、guard page 和用户栈；高地址标了 `TRAPFRAME`、`TRAMPOLINE`。每块旁边写了用户访问位 `U` 和读写执行权限。右边接着看标准输出：Shell 和 echo 的 `ofile[1]` 指向同一个 `struct file`，再经设备 inode 与 `devsw` 找到控制台和 UART。echo 退出会减少引用，Shell 的引用还在。
+图中的系统调用和用户返回只经过 U 态与 S 态。用户代码使用用户栈，陷入后的内核代码使用该进程的内核栈，`sched` 之后使用调度器栈；`cons.lock`、`p->lock` 是自旋锁，发送用的 `tx_lock` 是睡眠锁。主要源码是 `xv6-riscv/user/sh.c`、`xv6-riscv/user/ulib.c`、`xv6-riscv/user/echo.c`、`xv6-riscv/kernel/console.c`、`xv6-riscv/kernel/proc.c`、`xv6-riscv/kernel/file.c` 和 `xv6-riscv/kernel/uart.c`。
 
-## 图 3：时钟中断后怎样继续
+## 图 2：`exec` 完成时还保留什么
 
-[打开时钟中断图源码](./03-时钟中断旅程.puml)；[查看 PNG](./03-时钟中断旅程.png)
+[查看数据结构图](./02-exec后核心数据结构快照.png)｜[编辑图源](./02-exec后核心数据结构快照.puml)
 
-用户程序被时钟打断时，CPU 先记下原来的执行位置和中断原因，跳到 `uservec`。跳板把寄存器放入 trapframe，再换成当前进程的内核栈和内核页表。内核处理时钟、安排下一次中断，让当前进程回到可运行队列；调度器选中它之后，`userret` 恢复原来的寄存器，`sret` 从刚才停下的位置继续。
+截面固定在子进程 `kexec` 成功后、`sret` 返回用户态前。沿图 1 的执行顺序，Shell 已在 `kwait` 等 echo，`init` 已在 `wait` 等 Shell；这使三个进程的状态都有确定值。
 
-图中标了每次换栈、换权限的位置，以及更新 `ticks` 与切换进程时用到的锁。最后的批注提醒我区分两种情况：时钟中断返回原位置，系统调用返回时才把 `sepc` 加 4。
+| 进程 | 此刻的 `state` 与 `parent` | `pagetable`、`sz` 与 `ofile` |
+| --- | --- | --- |
+| `init` | `SLEEPING`，没有父进程 | 自己的页表和大小；`ofile[0..2]` 连着控制台 |
+| Shell | `SLEEPING`，父进程为 `init` | 原来的 Shell 页表和大小；标准输入、输出、错误仍指向控制台 |
+| echo | `RUNNING`，父进程为 Shell | 新页表 `PT_echo`；`sz` 包含新映像、保护页和用户栈；`ofile[0..2]` 从 Shell 继承 |
 
-## 自查与阅读位置
+`PT_echo` 是 Sv39 三级页表，查找路径为 L2 根表 → L1 → L0。低地址的 ELF 代码页为可读、可执行、用户可访问，数据页为可读、可写、用户可访问；`kexec` 在用户栈下方留一页 guard，并清掉它的 `PTE_U`。参考树的 `USERSTACK=1`、`PGSIZE=4096`，所以 guard 位于 `[sz-8192, sz-4096)`，用户栈位于 `[sz-4096, sz)`；堆从 `sz` 往上增长，在此截面尚未分配。
 
-验收时可以从任意一张图指一个箭头，说明当时是谁在运行、CPU 在用户态还是内核态、使用哪一个栈，以及锁保护的是什么。图 1 的主线、图 2 的页表与文件引用、图 3 的现场保存和恢复，分别对应说明书的三项检查；三张图各留了一处我阅读源码时追问过的边界。
+高地址两页有固定用途：`TRAPFRAME=[MAXVA-8192, MAXVA-4096)`，权限为内核读写、无 `PTE_U`；`TRAMPOLINE=[MAXVA-4096, MAXVA)`，权限为内核读执行、无 `PTE_U`。`MAXVA=0x4000000000`，两页起点分别是 `0x3fffffe000` 和 `0x3ffffff000`。前一页指向 echo 自己的 trapframe，后一页与其他进程共用同一跳板物理页。
 
-对照源码时，图 1 从 `user/sh.c`、`user/echo.c`、`kernel/console.c` 和 `kernel/proc.c` 开始；图 2 看 `kernel/exec.c`、`kernel/vm.c`、`kernel/file.c`；图 3 看 `kernel/trap.c`、`kernel/trampoline.S` 和 `kernel/proc.c`。这些路径都相对于 `xv6-riscv/` 参考树。
+标准输出的引用链是 `Shell.ofile[1] / echo.ofile[1] → 同一个 struct file → 控制台 inode（T_DEVICE）`；文件的 `major=CONSOLE` 选择 `devsw[CONSOLE].write`，再进入 `consolewrite` 和 UART。`fork` 增加文件引用，`exec` 保留描述符；echo 退出时 `fileclose` 减少引用，Shell 的引用仍有效。对应源码在 `xv6-riscv/kernel/proc.c`、`xv6-riscv/kernel/exec.c`、`xv6-riscv/kernel/vm.c`、`xv6-riscv/kernel/file.c`、`xv6-riscv/kernel/memlayout.h` 和 `xv6-riscv/kernel/riscv.h`。
 
-三份 `.puml` 可以在 VS Code 的 PlantUML 预览中打开；同目录的同名 `.png` 可直接查看。图片已按现有图源渲染，文字、箭头和页面布局都经过目视检查。
+## 图 3：时钟中断怎样返回原程序
+
+[查看中断图](./03-时钟中断旅程.png)｜[编辑图源](./03-时钟中断旅程.puml)
+
+1. 用户程序运行时收到 S 态时钟中断，`scause=0x8000000000000005`。硬件把被打断的 PC 写入 `sepc`，更新 `sstatus` 并按 `stvec` 跳到 `uservec`；此刻特权级已是 S 态，仍使用用户页表和用户 `sp`。
+
+2. `uservec` 借 `sscratch` 暂存 `a0`，把通用寄存器写进当前进程的 trapframe，再切到该进程的内核页表、内核栈并调用 `usertrap`。`usertrap` 把 `stvec` 改成 `kernelvec`，保存 `sepc`，以便内核执行期间的新中断走内核入口。
+
+3. `devintr` 识别时钟原因并调用 `clockintr`；CPU 0 持有 `tickslock` 更新 `ticks`、唤醒等时钟的进程，再设置下一次 `stimecmp`，最终向 `usertrap` 返回 2。`usertrap` 因此调用 `yield`：当前进程从 `RUNNING` 变成 `RUNNABLE`，持有 `p->lock` 经 `swtch` 把 CPU 交给调度器。
+
+4. 调度器可先运行其他进程。原进程再次被选中后，从自己的内核栈继续执行 `usertrap` 的返回路径；`prepare_return` 设置下次用户陷入入口、`sepc` 和 `sstatus`，`userret` 切回用户页表并恢复寄存器，最后 `sret` 回到 U 态。时钟中断保留原 `sepc`，所以程序从被打断的位置继续；`ecall` 返回时才把 `sepc` 加 4。
+
+对应源码为 `xv6-riscv/kernel/trap.c`、`xv6-riscv/kernel/trampoline.S`、`xv6-riscv/kernel/proc.c` 和 `xv6-riscv/kernel/swtch.S`。
+
+## 现场检查点
+
+对照三张图逐项指出下列证据：
+
+1. 图 1 的箭头覆盖 `read → fork → exec → write → exit`，并继续画到 Shell 的 `wait` 回收；每次跨 U/S 态时指出用户栈、进程内核栈或调度器栈，以及 `cons.lock`、`p->lock` 的持有位置。
+2. 图 2 的三个进程都列出 `state`、`parent`、`pagetable`、`sz`、`ofile`；从 echo 的 `pagetable` 连到三级页表，从 `ofile[1]` 连到 `struct file`、inode 和设备写函数。
+3. 图 2 的 guard、用户栈、`TRAPFRAME`、`TRAMPOLINE` 都给出虚拟地址区间与 `PTE_U`、读写执行权限。
+4. 图 3 从 `scause/sepc/sstatus`、trapframe 保存现场，经过 `yield/swtch`，到 `userret/sret` 恢复，标出 `tickslock` 和 `p->lock`。
+5. 三处自主批注分别解释：输入睡眠怎样避免漏掉回车唤醒、`exec` 后哪些进程与文件字段仍沿用原值、时钟中断为何保持 `sepc` 而系统调用要加 4。

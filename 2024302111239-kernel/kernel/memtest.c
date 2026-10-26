@@ -1,8 +1,5 @@
-/*
- * Real allocator/VM failure tests, enabled only by LAB3_SELFTEST. Runs in
- * boot process context after kernel paging, before interrupts or user tasks.
- * Held pages form a private chain and are returned after each failure case.
- */
+/* Lab 3 条件编译的内核自测，只在 LAB3_SELFTEST 构建中执行，位置在启用内核页表之后、用户运行之前。
+ * 通过真实取页制造 OOM，核对回滚后页表与空闲计数；held 串起测试独占页，结束时统一归还。 */
 #include "types.h"
 #include "riscv.h"
 #include "memlayout.h"
@@ -11,8 +8,11 @@
 #include "vmcore.h"
 #include "proc.h"
 
+/* held 使用被占用页开头的一个指针串成私有链，不另申请庞大数组；这些页仍由测试持有，尚未释放。
+ * 读取 next 后才 kfree，因为释放时的 poison 会覆盖页内原来的链指针。 */
 static void *held;
 
+/* 断言失败就打印具体检查名并停驻，阻止失败用例继续输出成功结论；正式构建不包含这条自测路径。 */
 static void
 check(int ok, const char *name)
 {
@@ -23,6 +23,8 @@ check(int ok, const char *name)
   }
 }
 
+/* 反复调用真实 kalloc，把剩余页压到指定预算，再把取到的页接入 held。
+ * 这种方式制造与真实内存耗尽相同的失败分支，保持课程只读配额参数原样。 */
 static void
 consume(uint64 remaining)
 {
@@ -34,6 +36,7 @@ consume(uint64 remaining)
   }
 }
 
+/* 先取出私有链的下一页，再归还当前页；每一页只释放一次，恢复空闲池供下一用例继续运行。 */
 static void
 restore(void)
 {
@@ -44,6 +47,8 @@ restore(void)
   }
 }
 
+/* 检查分配范围、学号顺序、页对齐和整页清零，再分配到真正返回空指针。
+ * 归还后计数必须恢复，并验证 poison 与重新分配清零，覆盖页面从占用到空闲再到占用的全过程。 */
 static void
 allocator_test(void)
 {
@@ -52,6 +57,8 @@ allocator_test(void)
   uchar *page;
   check(kpagecount() == (PHYSTOP - PGROUNDUP((uint64)kernel_end)) / PGSIZE -
         LAB3_MEMCAP_DELTA, "physical quota");
+  /* 逐页核对实际返回结果，而非只检查分配器报告的数量；所有页都暂存，确保最终确实触达配额边界。
+   * 按当前学号分支验证地址顺序，逐字节检查新页零值，随后记录本页供恢复。 */
   while ((page = kalloc()) != 0) {
     check(((uint64)page & (PGSIZE - 1)) == 0, "page alignment");
     check((uint64)page >= PGROUNDUP((uint64)kernel_end) &&
@@ -71,6 +78,8 @@ allocator_test(void)
   check(allocated == before && kfreecount() == 0, "exhaustion count");
   restore();
   check(kfreecount() == before, "allocator conservation");
+  /* 选一个实际字节写入旧数据，归还后观察诊断填充值，再重新分配验证清零。
+   * 这是启动自测独占页面的受控观察，运行时业务代码应在释放后停止访问该页。 */
   page = kalloc();
   page[17] = 23;
   kfree(page);
@@ -81,6 +90,8 @@ allocator_test(void)
   kprintf("MEMTEST allocator PASS pages=%lu\n", allocated);
 }
 
+/* 用 0～3 页预算构造跨 1 GB 边界的映射，强制在不同中间层失败，核对根表和页计数完全恢复。
+ * 再保留旧映射、制造部分成功后失败，并人工保留空中间表，区分“本次新建资源”与“原有资源”。 */
 static void
 mapping_test(void)
 {
@@ -95,6 +106,8 @@ mapping_test(void)
       check(table[i] == 0, "mapping root rollback");
     restore();
   }
+  /* 先建立一条旧映射，再在同一低地址分支末端跨 2 MB 边界触发 OOM。
+   * 这迫使事务同时处理已有表与新需求，随后检查旧 PTE 原值、重复映射拒绝以及非法权限编码。 */
   check(vmmap(table, 0, KERNBASE, PGSIZE, PTE_R) == 0, "existing mapping");
   pte_t original = *vmwalk(table, 0);
   consume(0);
@@ -107,7 +120,9 @@ mapping_test(void)
   check(vmmap(table, MAXVA, KERNBASE, PGSIZE, PTE_R) == -1, "MAXVA bound");
   check(vmmap(table, PGSIZE, KERNBASE, PGSIZE, PTE_W) == -1, "illegal W-only PTE");
   vmunmap(table, 0, PGSIZE, 0);
-  /* An empty branch that predates the transaction must also survive. */
+
+  /* 预先造出空 L1/L0 表，再从已有 L0 的最后一项开始映射；下一页需新表时因 OOM 失败。
+   * 回滚应清掉本次叶项，同时保留原有空表及原计数，避免把“当前为空”误判为“本次创建”。 */
   pagetable_t middle = kalloc(), leaf = kalloc();
   check(middle && leaf, "preexisting empty branch");
   table[0] = PA2PTE(middle) | PTE_V;
@@ -124,6 +139,8 @@ mapping_test(void)
   kprintf("MEMTEST mapping rollback PASS\n");
 }
 
+/* 构造一页 RX、一页 RW，中间留 guard 空洞；先压低页预算验证 clone 失败完整回滚。
+ * 恢复内存后验证深拷贝物理隔离、只读权限继承和空洞保留，再检查受控拷贝的权限与溢出拒绝。 */
 static void
 copy_clone_test(void)
 {
@@ -144,6 +161,8 @@ copy_clone_test(void)
   check(PTE2PA(*vmwalk(dst, 0)) != (uint64)a &&
         !(*vmwalk(dst, 0) & PTE_W), "clone isolation and permissions");
   check(vmaddr(dst, PGSIZE, 0) == 0, "clone skips guard hole");
+  /* 修改子空间的可写页后，父页字节仍应保持原值，以实际内容证明物理隔离。
+   * 只读页允许 copyin，拒绝 copyout；接近地址上界的溢出请求也必须返回错误。 */
   char value = 44, got = 0;
   check(copyout(dst, 2 * PGSIZE, &value, 1) == 0 && b[0] == 27,
         "clone writes isolated");
@@ -157,6 +176,8 @@ copy_clone_test(void)
   kprintf("MEMTEST copy and clone PASS\n");
 }
 
+/* 把一段数据放在两页交界处，分别去掉后页的 W、U，验证失败前整段权限检查生效。
+ * 前页/内核缓冲保持旧值，恢复权限后跨页复制与零结尾字符串读取才应同时成功。 */
 static void
 copy_boundary_test(void)
 {
@@ -188,6 +209,8 @@ copy_boundary_test(void)
   kprintf("MEMTEST copy boundaries PASS\n");
 }
 
+/* 给临时进程保留一份可用旧空间，再只留 3 页让新映像装配中途 OOM。
+ * 失败后旧根表、sz、epc 和空闲计数必须保持原值，证明 exec 在新空间完成前没有提交替换。 */
 static void
 exec_failure_test(void)
 {
@@ -204,6 +227,8 @@ exec_failure_test(void)
   p.trapframe->epc = 123;
   pagetable_t old = p.pagetable;
   uint64 before = kfreecount();
+  /* 这 3 页只够新用户表的根与高地址两级表，随后装入 hi 时会真实失败。
+   * 恢复 held 后再核对总计数，最后主动销毁临时旧空间与 trapframe，避免测试本身留下资源。 */
   consume(3);
   check(proc_exec(&p, "hi") == -1 && kfreecount() == 3, "exec OOM rollback");
   check(p.pagetable == old && p.sz == PGSIZE && p.trapframe->epc == 123,
@@ -216,6 +241,8 @@ exec_failure_test(void)
   kprintf("MEMTEST exec rollback PASS\n");
 }
 
+/* 依次运行各类独立用例，最外层再比较总空闲数，防止单个成功输出掩盖跨用例资源泄漏。
+ * 全部检查完成才输出最终 MEMTEST PASS；正式交互构建关闭宏后跳过本轮耗尽测试。 */
 void
 memtest(void)
 {

@@ -1,59 +1,33 @@
 # Lab 1 验收
 
-## 验收过程
+## 终端操作与输入
 
-1. 打开 VS Code 下方的终端。当前仓库已是 Lab 3，先暂时切到 Lab 1 提交时的版本：
+```text
+cd 2024302111239-kernel
+make clean
+make CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy qemu
+Ctrl+A, x
+make CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy qemu
+Ctrl+A, x
+python3 ../labs/lab1/test_lab1.py
+```
 
-   ```bash
-   cd /Users/slumpyfufu/Desktop/Projects/OSpracticeA
-   git switch --detach lab1-submit
-   ```
+## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
-2. 编译并开机：
+### 第一题：上电从哪里执行，内核为何放在 `0x80000000`？
 
-   ```bash
-   cd 2024302111239-kernel
-   make clean
-   make CC=riscv64-elf-gcc LD=riscv64-elf-ld qemu
-   ```
+涉及文件：`Makefile`、`kernel/kernel.ld`、`kernel/entry.S`、`kernel/memlayout.h`。
 
-   终端会先刷出编译命令，然后显示：
+基本回答：QEMU virt 先运行 `0x1000` 的引导代码；`-bios none` 不加载外部固件，`-kernel` 指定的 ELF 从 `_entry` 进入。链接基址 `0x80000000` 是此机器的 RAM 起点，入口与后续代码、数据地址都必须落在 RAM 内。
 
-   ```text
-   OSLAB1 sid=2024302111239 mod97=0x1d
-   SELFTEST zero=0 min=-2147483648 max=2147483647 hex=0xffffffff empty=[]
-   SELFTEST long=[很长的一串 0123456789abcdef]
-   ```
+### 第二题：个人首行怎样从学号变成终端上的字？
 
-   第三行实际是 `0123456789abcdef` **重复 32 次**。此后画面停住是正常的。按 `Control+A`，松开后按 `x` 退出 QEMU。编译时出现 `LOAD segment with RWX permissions` 提示是已记录的链接脚本提示；不应再出现“找不到 `_entry`”。
+涉及文件：`kernel/course_sid.h`、`kernel/main.c`、`kernel/printf.c`、`kernel/console.c`、`kernel/memlayout.h`。
 
-3. 在同一个内核目录检查第一行的预期文件：
+基本回答：`course_sid.h` 给出学号与明文协议；`main.c` 计算学号模 97 并调用 `kprintf`，`printf.c` 把数值格式化为字符，`console.c` 经 UART 寄存器逐字节发到终端，末尾换行。
 
-   ```bash
-   python3 check_expect.py 2024302111239
-   ```
+### 第三题：初始栈在哪里，为什么进入 S 态前配置 PMP？
 
-   应看到 `[ok] 形状校验通过`。
+涉及文件：`kernel/course_sid.h`、`kernel/entry.S`、`kernel/kernel.ld`、`kernel/start.c`、`kernel/riscv.h`。
 
-4. 回到仓库根目录，运行课程评分：
-
-   ```bash
-   cd ..
-   MAKEFLAGS='CC=riscv64-elf-gcc LD=riscv64-elf-ld' \
-     sh os-course-labs/tools/lab1-autograder/run.sh \
-     2024302111239-kernel 2024302111239
-   ```
-
-   脚本会自动开机和关闭 QEMU。通过时显示三行 `PASS`，最后是 **`RESULT: 3/3`**。它检查：第一行一字不差、两次开机输出相同、运行期间没有异常。另有 `INFO:throttle` 提示，检查学号节流代码。
-
-5. 检查结束，清理编译文件并回到现在的 Lab 3 版本：
-
-   ```bash
-   cd 2024302111239-kernel
-   make clean
-   cd ..
-   git switch master
-   ```
-
-现场验收还会让你解释启动代码、4 KB 栈、为什么要给内核访问内存的权限，以及抽查一张 Lab 0 图。**`git switch master` 是最后一步，执行后你的日常代码就回到 Lab 3。**
-
+基本回答：`entry.S` 在 BSS 中按学号参数预留 4 KB 栈，把对齐的 `stack0_top` 装入 `sp`；`start.c` 设置 `mstatus.MPP=S`、`mepc=kernel_main` 和 PMP 读写执行权限，再用 `mret` 进入 S 态。缺少 PMP 授权时，S 态连内核首条指令都无法正常读取。

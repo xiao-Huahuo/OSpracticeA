@@ -1,24 +1,35 @@
-/* Process state and the exact trapframe layout used by course trampoline.S. */
+/* 进程管理的数据契约：进程元数据归 proc.c 管理，trapframe/context 布局分别与两种汇编路径一致。
+ * 本轮以单 hart 和短暂中断屏蔽协调状态；更改字段顺序前必须同步核对汇编偏移。 */
 #ifndef LAB2_PROC_H
 #define LAB2_PROC_H
 
 #include "param.h"
 
+/* 创建从 UNUSED→USED→RUNNABLE，调度在 RUNNABLE/RUNNING 间切换，等待使用 SLEEPING。
+ * 退出变为 ZOMBIE，直到父进程 wait 回收资源后才恢复 UNUSED，因此退出与释放是两个阶段。 */
 enum procstate { UNUSED, USED, RUNNABLE, RUNNING, SLEEPING, ZOMBIE };
 
+/* trapframe 保存 U 态被中断时的全部通用寄存器，并提供跳板切进内核所需的页表、栈和入口。
+ * 前五项位于偏移 0～32，ra 从 40 起；字段位置由只读 trampoline.S 的 sd/ld 指令严格约束。 */
 struct trapframe {
   uint64 kernel_satp, kernel_sp, kernel_trap, epc, kernel_hartid;
   uint64 ra, sp, gp, tp, t0, t1, t2, s0, s1;
+  /* a0～a2 携带系统调用参数，a7 携带调用号，返回值重新写入 a0；epc 记录用户返回位置。
+   * 保存区含调用者保存和被调用者保存寄存器，因为陷入可发生在用户代码的任意位置。 */
   uint64 a0, a1, a2, a3, a4, a5, a6, a7;
   uint64 s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
   uint64 t3, t4, t5, t6;
 };
 
+/* context 仅用于内核调度切换，保存 ra、sp 与 s0～s11 共 14 个寄存器。
+ * swtch 是普通函数调用，调用者保存寄存器按 ABI 由调用方处理；用户完整现场另在 trapframe。 */
 struct context {
   uint64 ra, sp;
   uint64 s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
 };
 
+/* 进程对象拥有用户页表、用户页、trapframe 和独立内核栈；失败创建及父进程回收统一释放这些资源。
+ * parent 连接父子关系，chan 记录睡眠条件，context 使进程恢复到上次让出 CPU 的内核位置。 */
 struct proc {
   enum procstate state;
   int pid, xstatus, killed;
@@ -27,20 +38,28 @@ struct proc {
   pagetable_t pagetable;
   struct trapframe *trapframe;
   void *kstack;
-  /* Owned by this process in kernel context; heap_start bounds sbrk shrink. */
+
+  /* sz 是当前用户区的字节边界，允许包含 guard 空洞；heap_start 是 sbrk 收缩时保护栈的下界。
+   * exec 建立这两个值，fork 继承，sbrk 只改 sz，freeproc 清零；均由进程内核路径维护。 */
   uint64 sz, heap_start;
   struct context context;
 };
 
+/* myproc 返回调度器设置的当前进程；procinit 建立首个 sh；sbrk 成功返回旧边界，失败返回全 1。
+ * dump_request 可由 UART 登记请求，dump_poll 仅在有当前进程的内核上下文实际打印。 */
 struct proc *myproc(void);
 void procinit(void);
 uint64 proc_sbrk(int n);
 void proc_dump_request(void);
 void proc_dump_poll(void);
+/* 调度循环和 exit 按设计不返回；yield/sleep 通过 swtch 保存当前内核执行位置并交还调度器。
+ * wakeup 只把匹配等待条件的进程设为可运行，实际何时运行仍由 scheduler 决定。 */
 void scheduler(void) __attribute__((noreturn));
 void proc_yield(void);
 void proc_sleep(void *chan);
 void proc_wakeup(void *chan);
+/* fork 为父子建立独立用户内存，exec 用完整新空间替换旧空间，wait 等待并回收退出的子进程。
+ * swtch(old,new) 的两个参数必须指向与汇编偏移一致的 context，切换后继续的是新 context 的 ra。 */
 int proc_fork(void);
 int proc_wait(int *status);
 int proc_exec(struct proc *p, const char *name);

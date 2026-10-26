@@ -1,7 +1,5 @@
-/*
- * S-mode entry. Preserve the Lab 1 serial contract, then initialize traps
- * and the Lab 2 scheduler before running the first user shell.
- */
+/* S 态初始化主线：建立内核可见的内存映射，保留 Lab 1 输出，再接通陷阱、控制台和首进程。
+ * 此时还在启动 hart 上执行，scheduler 启动后才开始运行用户态 Shell。 */
 #include "types.h"
 #include "riscv.h"
 #include "course_sid.h"
@@ -9,14 +7,20 @@
 #include "vmcore.h"
 #include "proc.h"
 
+/* 长字符串自检使用固定文本重复拼接，用来检查格式化输出是否截断或越界。
+ * 相邻字符串由 C 编译器直接合并，运行时无需另行分配拼接缓冲区。 */
 #define LONG_BLOCK "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
+/* 初始化顺序有依赖：先有页分配和内核页表，才能创建进程页表、trapframe 与内核栈。
+ * 启动输出是历史验收接口，先打印规定内容，再进入本轮交互流程。 */
 void
 kernel_main(void)
 {
   extern char kernel_end[];
   pagetable_t table;
 
+  /* kernel_end 标出内核镜像末尾，kinit 从它之后接管空闲物理页，避免把自身代码或 BSS 再分配。
+   * vmkernel 建立 RAM、设备及跳板映射；失败时停在这里，防止带着空页表继续启动。 */
   kinit((uint64)kernel_end);
   table = vmkernel();
   if (table == 0) {
@@ -24,9 +28,13 @@ kernel_main(void)
     for (;;)
       asm volatile("wfi");
   }
+  /* 把根页表编码为 satp 的 Sv39 模式与物理页号，写入后立即刷新 TLB。
+   * 内核采用 RAM 恒等映射，因此打开分页后，当前 PC、栈和正在访问的数据仍能正确定位。 */
   w_satp(vmsatp(table));
   sfence_vma();
 
+  /* 学号 Banner 必须符合个人协议：十进制 sid、小写十六进制 mod97，再输出整数边界、空串及长串。
+   * 这些输出从最早实验一直保留，用于确认新增内存或中断功能没有破坏原串口通道。 */
   kprintf("OSLAB1 sid=%ld mod97=0x%x\n", (long)COURSE_SID,
           (uint)(COURSE_SID % 97));
   kprintf("SELFTEST zero=%d min=%d max=%d hex=0x%x empty=[%s]\n",
@@ -34,6 +42,8 @@ kernel_main(void)
   kprintf("SELFTEST long=[%s]\n", LONG_BLOCK LONG_BLOCK LONG_BLOCK LONG_BLOCK
                                LONG_BLOCK LONG_BLOCK LONG_BLOCK LONG_BLOCK);
 
+/* 条件编译自测在用户进程运行前制造真实 OOM 并检查回滚；正式构建关闭该宏。
+ * 先安装陷阱与 UART 接收，再创建 sh；调度器接管后，本启动函数按设计持续留在调度循环中。 */
 #ifdef LAB3_SELFTEST
   memtest();
 #endif

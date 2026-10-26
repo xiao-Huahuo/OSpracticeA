@@ -1,7 +1,5 @@
-/*
- * Lab 2 system-call ABI. User addresses are translated and checked before
- * kernel access; unknown and unsupported calls return -1 to the caller.
- */
+/* 系统调用 ABI 与参数边界：从当前 trapframe 读取 a7 调用号及 a0～a2 参数，再把结果写回 a0。
+ * 用户地址始终作为数值交给受控拷贝；非法参数或未实现调用返回 -1，避免让用户错误破坏内核。 */
 #include "types.h"
 #include "riscv.h"
 #include "memlayout.h"
@@ -10,8 +8,11 @@
 #include "vmcore.h"
 #include "proc.h"
 
+/* write 使用固定小块的内核栈缓冲，限制一次 copyin 的暂存量，避免按用户请求大小申请内核栈。 */
 #define WRITE_CHUNK 128
 
+/* 用户桩在执行 ecall 前已把参数放入 a0～a2，跳板将其保存到 trapframe，内核从这里按序取值。
+ * 这是当前课程三参数 ABI 的原始 64 位读取，后续按参数含义解释为整数或用户虚拟地址。 */
 static uint64
 argraw(int index)
 {
@@ -24,24 +25,30 @@ argraw(int index)
   }
 }
 
+/* 把原始寄存器值解释为系统调用约定的 int；调用者继续检查负数、描述符和长度是否合法。 */
 static int
 argint(int index)
 {
   return (int)argraw(index);
 }
 
+/* 保留完整地址宽度，返回用户虚拟地址数值；取得参数本身并不证明该地址可被内核访问。 */
 static uint64
 argaddr(int index)
 {
   return argraw(index);
 }
 
+/* 用当前进程页表将用户字符串复制到内核缓冲，长度受 max 限制，并要求遇到零终止符。
+ * 程序名即使跨页，也由 copyinstr 在每页核对用户读取权限，后续只处理这份内核副本。 */
 static int
 argstr(int index, char *dst, uint64 max)
 {
   return copyinstr(myproc()->pagetable, dst, argaddr(index), max);
 }
 
+/* 从标准输入读入用户缓冲，成功返回实际字节数，空缓冲阻塞等待；先验证全范围可写再消费输入。
+ * 单字节保持字符流交付，多字节读到换行或读满，兼容 Shell 逐字编辑与 bufstorm 整行读取。 */
 static int
 sys_read(void)
 {
@@ -50,6 +57,8 @@ sys_read(void)
   struct proc *p = myproc();
   int used = 0;
 
+  /* 先校验描述符与长度；零长度直接成功，正长度先核对字节边界，再逐页验证 U/W。
+   * 用 count>sz-addr 避免地址加法溢出；权限不足时保持输入队列原样，交给用户一个可处理的 -1。 */
   if (argint(0) != 0 || count < 0)
     return -1;
   if (count == 0)
@@ -59,7 +68,8 @@ sys_read(void)
   if (vmcheck(p->pagetable, addr, count, 1) < 0)
     return -1;
 
-  /* Single-byte readers keep stream delivery; bulk reads finish a line. */
+  /* consolegetc 负责等待字节，copyout 负责按用户页表写回；内核不直接解引用 addr。
+   * 多字节读遇退格只撤销本次有效长度，单字节退格留给用户态 Shell 钩子处理。 */
   while (used < count) {
     int c = consolegetc(1);
     char ch;
@@ -80,6 +90,8 @@ sys_read(void)
   return used;
 }
 
+/* 仅接受 stdout/stderr，把合法用户缓冲分块 copyin 到内核，再通过 consoleputc 输出，成功返回 count。
+ * 先检查全范围可读，防止前页已输出、后页才发现非法地址；每块复制时仍保持页边界与权限检查。 */
 static int
 sys_write(void)
 {
@@ -95,6 +107,8 @@ sys_write(void)
     return -1;
   if (vmcheck(p->pagetable, addr, count, 0) < 0)
     return -1;
+  /* 将用户数据复制到自己的小缓冲后再访问 UART；相邻用户虚拟页可以对应不连续物理页。
+   * 循环只推进已输出的 n 个字节，最后返回用户请求的总数，不把内核缓冲地址暴露给用户。 */
   char buffer[WRITE_CHUNK];
   for (int used = 0; used < count;) {
     int n = count - used;
@@ -109,6 +123,8 @@ sys_write(void)
   return count;
 }
 
+/* 先取得受长度约束的程序名内核副本，再请求进程模块装配新映像；名字或装配失败都返回 -1。
+ * 本阶段内嵌程序不使用 argv，完整参数栈布局按后续课程阶段演进，用户调用签名保持原样。 */
 static int
 sys_exec(void)
 {
@@ -118,6 +134,8 @@ sys_exec(void)
   return proc_exec(myproc(), name);
 }
 
+/* 先检查用户退出状态地址可写，再用内核局部变量等待并回收子进程，最后经 copyout 写回。
+ * 地址为 0 表示用户不需要退出状态；预先验证可避免先回收成功、随后才因非法用户地址失败。 */
 static int
 sys_wait(void)
 {
@@ -132,12 +150,16 @@ sys_wait(void)
   return pid;
 }
 
+/* 分发号来自 a7，正常/错误结果统一写回 a0；初始设为 -1，使未知或尚未实现的编号自然返回错误。
+ * 返回类型保留完整 64 位，可承载 sbrk 的旧堆地址；exit 按约定直接结束进程，不走普通返回路径。 */
 void
 syscall(void)
 {
   struct proc *p = myproc();
   uint64 result = (uint64)-1;
 
+  /* 这里可现场定位全部已接通的调用：进程操作交给 proc，串口读写走检查与受控拷贝，sbrk 管理堆。
+   * 系统调用分发只组织接口，页面所有权、进程状态和设备寄存器仍由各自模块维护。 */
   switch (p->trapframe->a7) {
   case SYS_fork: result = proc_fork(); break;
   case SYS_exit: proc_exit(argint(0));

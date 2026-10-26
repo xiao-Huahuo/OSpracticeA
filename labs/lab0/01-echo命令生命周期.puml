@@ -35,7 +35,7 @@ Sh -> K : wait → kwait；Shell 睡眠等子进程
 K -> S : 切到调度器栈，短暂持有进程锁
 S -> E : 选中子进程；fork 返回 0
 E -> K : exec("echo", ["echo", "hi"]) → kexec
-K --> E : 装入 echo 的 ELF、页表和用户栈\nsret 后从 echo.main 开始
+K --> E : 装入 echo 的 ELF、页表和用户栈\nsret 后从 start 进入，再调用 echo.main
 
 == 输出并结束 ==
 E -> K : 两次 write：先 "hi"，再换行 → sys_write

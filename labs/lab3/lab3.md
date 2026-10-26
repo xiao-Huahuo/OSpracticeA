@@ -2,6 +2,12 @@
 
 本轮以官方《实验 3：三级页表与物理内存管理》V3.1 为验收依据，在已通过 Lab 2 回归的累积内核上继续开发。历史验收分支 `codex/lab2-acceptance` 保留本轮开始前的内核与测试。
 
+## 补齐 v2 增量包（已完成，2026-10-26）
+
+1. 将用户提供的 v2 包内 `riscv.h`、`trampoline.S` 和更新过的两份规范文档接入个人内核 → 四个文件与包内字节一致；调用点规范和两份官方测试与现有文件一致，无须重复覆盖。
+2. 清除跳板包装中与官方修复重复的段属性和对齐声明 → 重复包含编译通过；`trampsec` 为 AX、4 KB 对齐，`trampoline` 链接到非零地址。
+3. 复跑 Lab 3 与 Lab 1/2 回归、课程串口脚本及失败自测 → 全部通过，正常构建已恢复。
+
 ## 实施顺序（已完成）
 
 - [x] 合并课程 ABI 和测试，记录起点 -> 核对赠送件字节并创建 `lab3-start`。
@@ -24,10 +30,11 @@
 | fork 深拷贝、跳过空洞并保留权限 | `kernel/proc.c`、`kernel/vm.c` | fork 后隔离、保护页和只读段测试 | 已实现并验证 |
 | exec 全部成功后替换旧空间，失败保留 | `kernel/proc.c` | 不存在映像、资源耗尽与原空间可用性测试 | 已实现并验证 |
 | 页表 dump 的统一格式、自动输出与重放 | `kernel/vm.c`、进程观测入口 | 解析每个 L2/L1/LEAF 地址、权限与硬件 A/D | 已实现并验证 |
+| v2 预置修复与页表输出规范 | `kernel/riscv.h`、`kernel/trampoline.S`、`dump_pagetable-ABI.md` | 重复包含编译、包内字节比较、跳板节属性及 QEMU 回归 | 已验证 |
 | spin 与 sh 并发 | 进程与用户测试 | 后台 spin 运行时执行 hi、观察时钟和串口 | 已实现并验证 |
 | Lab 1/2 与课程串口脚本回归 | `labs/lab1`、`labs/lab2` | 官方说明的哑盘用法、EXPECT 与日志核对 | 已验证 |
 | 同前几轮的设计、验收、图纸与问答文档 | 本目录、两份 README、当天变更记录 | 逐句对应、链接、图纸与 UTF-8 检查 | 已完成 |
-| Lab 2 验收的版本切换说明 | `labs/lab2/lab2验收.md` | 用历史分支实跑原操作，再返回 master | 已验证 |
+| Lab 2 当前代码验收 | `labs/lab2/lab2验收.md` | 在当前内核实跑原操作，并运行 Lab 1/2 回归 | 已验证 |
 
 ## 编码前自测设计
 
@@ -39,7 +46,7 @@
 
 Lab 2 基线干净构建后，`test_lab2.py` 与 `test_lab1.py` 均返回 PASS。官方 Lab 2 验收参考明确要求 `sh>`，且说明 inject_uart 的 1 MB 哑盘与 boot TIMEOUT 误报处理。按该说明运行原版脚本，判定采用 EXPECT 与日志。
 
-仓库中的 Lab 3 ZIP 缺少 V3.1 提到的 v2 头文件覆盖件；现有 trampoline 包装已经保证跳板可执行和页对齐，riscv.h 的 CSR 函数已经为 static inline。本轮保留这些课程源文件，以链接符号与运行结果核对说明书要求。
+仓库原有 Lab 3 ZIP 早于 v2。本次从课程 v2 包原样替换个人内核的 `riscv.h`、`trampoline.S`、页表输出规范和测试说明；`trampoline_wrap.S` 只保留页尾标号。重复包含 `riscv.h` 编译通过，跳板的 `trampoline/uservec/userret` 链接符号均为非零地址，`trampsec` 带 AX 属性并按 4 KB 对齐。正常构建下 Lab 3、Lab 2、Lab 1、课程 UART 脚本均通过，条件编译的内存失败自测也通过。
 
 ## 调试记录
 

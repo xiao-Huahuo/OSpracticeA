@@ -5,8 +5,9 @@
 ../labs/lab1/lab1验收.md；Lab 2 设计见 ../labs/lab2/lab2设计文档.md，
 验收操作见 ../labs/lab2/lab2验收.md。
 Lab 3 设计与操作见 ../labs/lab3/lab3设计文档.md 和 ../labs/lab3/lab3验收.md。
-课程预置的 kernel.ld、riscv.h、memlayout.h、course_sid.h 保持原样；
-Makefile 在原有构建入口上接入 Lab 2 用户程序内嵌规则。
+课程预置的 kernel.ld、memlayout.h、course_sid.h 保持原样；riscv.h 与
+trampoline.S 使用 Lab 3 v2 增量包的官方修复覆盖件。Makefile 在原有构建入口上
+接入 Lab 2 用户程序内嵌规则。
 
 ======================
 推荐 git 工作流(全学期常用基础指令)
@@ -98,7 +99,7 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
     ├── trap.c                # 用户陷入和内核中断分发
     ├── kernelvec.S           # 内核中断寄存器保存与恢复
     ├── syscall.c             # 系统调用参数和分发
-    └── trampoline_wrap.S     # 只读跳板的可执行页接线
+    └── trampoline_wrap.S     # v2 跳板的页尾校验标号
 ```
 
 当前能力
@@ -174,4 +175,4 @@ python3 ../labs/lab3/test_lab3.py --selftest
 make clean
 ```
 
-正式构建保持 LAB3_SELFTEST 关闭。各项实测数值、图纸和现场问答见 Lab 3 文档；历史 Lab 2 的复现使用 codex/lab2-acceptance，验收后返回 master。课程链接脚本的内核 RWX 加载段提示保留，具体约束与验证见设计文档。
+正式构建保持 LAB3_SELFTEST 关闭。v2 的 riscv.h 重复包含与跳板 AX/4 KB 对齐均已核对；各项实测数值、图纸和现场问答见 Lab 3 文档。Lab 1～3 按当前内核分别验收；课程链接脚本的内核 RWX 加载段提示保留，具体约束与验证见设计文档。
