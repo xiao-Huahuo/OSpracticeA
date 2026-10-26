@@ -1,0 +1,39 @@
+@startuml
+!pragma layout smetana
+title Lab 4 进程状态与锁交接
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 50
+skinparam ranksep 65
+
+state "UNUSED\n空槽" as UNUSED
+state "USED\n创建中或已认领待回收" as USED
+state "RUNNABLE\n等待调度" as RUNNABLE
+state "RUNNING\n占用 CPU" as RUNNING
+state "SLEEPING\n等待条件" as SLEEPING
+state "ZOMBIE\n等待父进程回收" as ZOMBIE
+
+[*] --> UNUSED
+UNUSED --> USED : allocproc\n持 p.lock 认领
+USED --> RUNNABLE : procinit / proc_fork\n持 p.lock 发布
+RUNNABLE --> RUNNING : scheduler\n持 p.lock 跨 swtch
+RUNNING --> RUNNABLE : proc_yield\n持 p.lock 调 sched
+RUNNING --> SLEEPING : proc_sleep\n条件锁 → p.lock → sched
+SLEEPING --> RUNNABLE : proc_wakeup\n持目标 p.lock
+RUNNING --> ZOMBIE : proc_exit\nwait_lock → p.lock → sched
+ZOMBIE --> USED : proc_wait\n持 wait_lock 与子 p.lock 认领
+USED --> UNUSED : freeproc\n归还资源后持 p.lock 发布
+
+note right of RUNNING
+  trapframe 保存用户寄存器；
+  swtch 保存 14 个内核 context 寄存器。
+  中间执行流使用 CPU 的调度器栈。
+end note
+
+note bottom of SLEEPING
+  先拿 p.lock 再放条件锁；
+  唤醒者持 p.lock 改状态，
+  因此检查与睡眠之间不丢通知。
+end note
+@enduml

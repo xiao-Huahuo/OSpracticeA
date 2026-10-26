@@ -7,13 +7,13 @@ QEMU = qemu-system-riscv64
 
 OBJS = kernel/entry.o kernel/start.o kernel/console.o kernel/printf.o kernel/main.o \
        kernel/kalloc.o kernel/vm.o kernel/proc.o kernel/swtch.o \
-       kernel/trap.o kernel/kernelvec.o kernel/syscall.o \
+       kernel/trap.o kernel/kernelvec.o kernel/syscall.o kernel/spinlock.o \
        kernel/trampoline_wrap.o kernel/userimg.o kernel/userlayout.o
 
 kernel/kernel: $(OBJS) kernel/kernel.ld
 	$(LD) -T kernel/kernel.ld -o $@ $(OBJS)
 
-%.o: %.c kernel/riscv.h kernel/course_sid.h kernel/defs.h kernel/vmcore.h \
+%.o: %.c kernel/riscv.h kernel/course_sid.h kernel/defs.h kernel/vmcore.h kernel/spinlock.h \
        kernel/proc.h kernel/param.h kernel/memlayout.h kernel/types.h
 	$(CC) $(CFLAGS) -Ikernel -c -o $@ $<
 
@@ -31,19 +31,21 @@ clean:
 
 include Makefile.upgrade
 
-# Keep the gifted sh.c and ulib.c unchanged; use the optional user/common.c hook.
+# 课程 sh.c 与 ulib.c 保持原字节，个人 common.c 只为 Shell 提供退格钩子。
 user-flat/sh.bin: override LD += --wrap=gets
 user-flat/sh.bin: user/common.c
 
 UPROGS += badecall bufstorm inputcheck badptr badaccess memcap vmcheck bgspin
 # Lab 4 三个课程测试进入现有内嵌程序表；个人 Shell 的 common.c 保持退格钩子职责。
 UPROGS += bench lottery_test stride_test
+# 学号策略 ID 9 的两段观测用例也内嵌进内核，供现场从 sh 直接执行。
+UPROGS += priority9
 kernel/userimg.S: user-flat/badecall.bin user-flat/bufstorm.bin \
                   user-flat/inputcheck.bin user-flat/badptr.bin
 
 clean: clean-extra
 
-# Lab 3 derives the page boundary without modifying the gifted user.ld/rules.
+# Lab 3 从赠送链接脚本派生页边界，保留 user.ld 与原规则内容。
 USER_BINS = $(addprefix user-flat/,$(UPROGS:=.bin))
 $(USER_BINS): user-flat/%.bin: user/%.c user/user.h user/ulib.c user/printf.c \
                              user/usys.S user/common.c user/user.ld build_user.py \
@@ -58,7 +60,7 @@ user-flat/memcap.bin: tests/memcap.c
 user-flat/badecall.bin: tests/badecall.c
 user-flat/bufstorm.bin: tests/bufstorm.c
 # 课程测试公共源码另存为 lab4_common.c，避免覆盖个人 user/common.c。
-user-flat/bench.bin user-flat/lottery_test.bin user-flat/stride_test.bin: user/lab4_common.c user/common.h
+user-flat/bench.bin user-flat/lottery_test.bin user-flat/stride_test.bin user-flat/priority9.bin: user/lab4_common.c user/common.h
 kernel/userimg.S: $(USER_BINS)
 kernel/userlayout.S: $(USER_BINS) build_user.py
 	python3 build_user.py --layout $(UPROGS)

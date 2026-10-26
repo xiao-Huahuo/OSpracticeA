@@ -1,7 +1,7 @@
-"""Verify Lab 3 using real QEMU traps, page-table dumps and memory pressure.
+"""用真实 QEMU 陷入、页表输出和内存压力验证 Lab 3。
 
-Run after a normal build. --selftest checks the separate LAB3_SELFTEST build.
-Every QEMU process and temporary log is closed even when an assertion fails.
+普通构建后运行常规检查；--selftest 检查单独的 LAB3_SELFTEST 构建。
+即使断言失败，也会关闭本次启动的 QEMU 并清理临时日志。
 """
 
 import argparse

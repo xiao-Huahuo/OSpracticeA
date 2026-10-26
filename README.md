@@ -10,10 +10,10 @@
 | Lab 1 | 启动、串口输出、格式化自检和设计记录已完成；课程评测 `3/3` |
 | Lab 2 | 用户态陷入、系统调用、串口接收和 Shell 已接通；退格与逐字输入 `bufstorm` 通过 QEMU 测试 |
 | Lab 3 | 物理页配额、Sv39 回滚、段权限、保护页、受控拷贝与 EAGER sbrk 完成；v2 预置修复已接入，官方测试与失败自测通过 |
-| Lab 4 | V3 说明书与 v2 增量包已归档；赠送接口和课程测试已接入，调度实现进行中 |
-| 最近验证 | Lab 4 增量包接入后的干净构建及 Lab 3 QEMU 回归通过，原 Lab 1～3 验证结果保留 |
+| Lab 4 | V3 说明书与 v2 包已归档；每进程锁、时钟抢占、休眠唤醒、四个系统调用及 ID 9 两级优先级和 8 tick 老化已完成 |
+| 最近验证 | Lab 4 官方 `bench`、两段 ID 9 观测连续三轮通过；Lab 1～3 QEMU 回归、课程 UART 测试和 Lab 3 失败自测通过 |
 | 运行环境 | Apple Silicon macOS，QEMU 11.1.1，Homebrew RISC-V ELF 工具链 |
-| 下一步 | 完成 Lab 4 每进程锁、时钟抢占和 ID 9 老化策略 |
+| 下一步 | 按 Lab 4 验收文档现场演示并准备课程提交包 |
 
 ## 构建与启动
 
@@ -32,8 +32,8 @@ QEMU 启动后，按 `Control+A`，松开后再按小写 `x` 退出。异常日�
 ```text
 OSpracticeA/
 ├── README.md                         # 项目说明
-├── Lab0-Lab3验收汇总.txt             # Lab 0～3 四份验收资料的原文汇总
-├── Lab0-Lab3验收汇总.pdf             # 四份 Markdown 排版生成的 A4 PDF
+├── Lab0-Lab4验收汇总.txt             # Lab 0～4 五份验收资料的原文汇总
+├── Lab0-Lab4验收汇总.pdf             # 五份 Markdown 排版生成的 A4 PDF
 ├── .gitignore                       # Git 忽略规则
 ├── .vscode/                         # 当前项目的 VS Code 设置
 │   └── settings.json                # PlantUML 本地 Java 与实时预览配置
@@ -56,7 +56,7 @@ OSpracticeA/
 │   │   ├── 2026-09-27.md             # Lab 1 验收与 Lab 2 增量包记录
 │   │   ├── 2026-09-28.md             # Lab 2 验收与 Lab 0 图纸重画
 │   │   ├── 2026-10-19.md             # 资料归档、Lab 3 实现与验收记录
-│   │   └── 2026-10-26.md             # 验收整理与 Lab 3 v2 修复
+│   │   └── 2026-10-26.md             # 验收整理、Lab 3 v2 修复与 Lab 4 实现
 │   └── 原始包/                       # 原始代码和课程材料的压缩备份
 │       ├── Archive.zip
 │       ├── os-course-labs.zip
@@ -66,14 +66,14 @@ OSpracticeA/
 │   ├── README                        # 当前内核目录树、稳定接口和运行方法
 │   ├── Makefile                      # 构建和 QEMU 启动入口
 │   ├── Makefile.upgrade              # Lab 2 用户程序内嵌规则，课程赠送件
-│   ├── build_user.py                 # Lab 3 派生链接脚本与 ELF 布局元数据
+│   ├── build_user.py                 # 用户 ELF 布局元数据与 Lab 4 测试辅助链接
 │   ├── dump_pagetable-ABI.md          # Lab 3 页表输出规范，课程赠送件
 │   ├── dump-callpoint-ABI.md          # Lab 3 页表重放接入说明，课程赠送件
 │   ├── check_expect.py               # Banner 输出格式自检
 │   ├── expect_banner.txt             # Lab 1 预期 Banner
 │   ├── 我的参数.txt                   # 学号派生的各实验参数
 │   ├── 个人理解.md                    # 启动过程的个人学习笔记
-│   ├── user/                          # Lab 2 用户程序、赠送库与本地输入钩子
+│   ├── user/                          # 用户程序、赠送库、Lab 4 测试与本地输入钩子
 │   ├── tests/                         # Lab 2 官方用户态测试
 │   └── support/                       # Lab 2 串口输入测试工具
 ├── labs/                             # 各实验的文档材料
@@ -99,7 +99,12 @@ OSpracticeA/
 │   └── lab4/                         # Lab 4 调度设计与验收
 │       ├── lab4-实验说明书-学生版-V3.docx
 │       ├── lab4-v2-20261009.zip     # 课程增量包原件
-│       └── lab4.md                   # 实施计划与逐项验收对应
+│       ├── lab4.md                   # 要求与逐项验收对应
+│       ├── lab4设计文档.md            # 锁、切换、老化与系统调用设计
+│       ├── lab4验收.md                # 现场命令与三个问题
+│       ├── 01-进程状态机.puml          # 进程状态和锁交接图源
+│       ├── 01-进程状态机.png           # 进程状态图
+│       └── test_lab4.py              # 官方 bench、ID 9 与旧页表回归
 ├── xv6-riscv/                        # 完整的 xv6 RISC-V 参考源码
 │   ├── kernel/                       # 内核源码
 │   ├── user/                         # 用户程序与用户态库
@@ -118,4 +123,4 @@ OSpracticeA/
 
 其中，日常完成实验时使用 `docs/` 查看公共课程资料，在 `labs/labN/` 查看对应实验说明书、设计图、笔记、测试记录和报告，并在 `2024302111239-kernel/` 中逐轮开发操作系统。`xv6-riscv/` 用于阅读参考实现，`os-course-labs/` 用于生成和检查课程实验材料。
 
-Lab 1～3 均按当前内核验收，操作顺序分别见 [Lab 1](./labs/lab1/lab1验收.md)、[Lab 2](./labs/lab2/lab2验收.md) 和 [Lab 3](./labs/lab3/lab3验收.md) 验收文档；Lab 3 的实现依据见 [设计文档](./labs/lab3/lab3设计文档.md)。
+Lab 1～4 均按当前内核验收，操作顺序分别见 [Lab 1](./labs/lab1/lab1验收.md)、[Lab 2](./labs/lab2/lab2验收.md)、[Lab 3](./labs/lab3/lab3验收.md) 和 [Lab 4](./labs/lab4/lab4验收.md)；Lab 4 的锁与调度依据见 [设计文档](./labs/lab4/lab4设计文档.md)。

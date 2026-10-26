@@ -27,6 +27,8 @@ start(void)
   status |= MSTATUS_MPP_S;
   w_mstatus(status);
   w_mepc((uint64)kernel_main);
+  /* 课程当前只启动 hart 0；tp 保存 CPU 下标，进程锁的中断嵌套据此找到自己的 cpu 结构。 */
+  w_tp(0);
 
   /* medeleg 委托异常，mideleg 委托中断；委托后 S 态内核才能通过自己的陷阱入口处理它们。
    * stvec 暂指向已对齐的 strap 占位入口，正式分发入口由后续 trapinit 安装。 */

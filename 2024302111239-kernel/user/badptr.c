@@ -1,4 +1,4 @@
-/* Check that syscall arguments cannot access a supervisor-only page. */
+/* 验证系统调用的用户指针无法访问仅供内核使用的页面。 */
 #include "kernel/types.h"
 #include "kernel/riscv.h"
 #include "kernel/memlayout.h"

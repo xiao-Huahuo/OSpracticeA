@@ -1,5 +1,5 @@
-/* 进程生命周期与地址空间装配：每个进程独占用户页、根页表、trapframe 和内核栈，wait 最终回收。
- * 本轮为单 hart 内核，短暂中断屏蔽保护状态交接；用户现场与内核调度现场分别保存在不同结构中。 */
+/* 进程生命周期、调度与地址空间装配：每个进程独占用户页、trapframe 和内核栈。
+ * 每进程锁保护状态与统计，wait_lock 保护亲子关系；调度器与进程在 swtch 两端交接进程锁。 */
 #include "types.h"
 #include "riscv.h"
 #include "memlayout.h"
@@ -8,11 +8,11 @@
 #include "vmcore.h"
 #include "proc.h"
 
-/* procs 是固定进程表，current 只由调度器标记当前运行者，scheduler_context 保存调度器自己的内核现场。
- * initproc 指向首个 sh 并接管孤儿进程；dump_pending 由 UART 登记，实际遍历打印交给进程上下文。 */
+/* 固定进程表中每个槽独立持锁；CPU 结构保存调度器现场，当前进程仅由本 CPU 维护。
+ * wait_lock 串行化 parent/ZOMBIE 交接，pid_lock 保护编号；首个 sh 接管孤儿进程。 */
 static struct proc procs[NPROC];
-static struct proc *current;
-static struct context scheduler_context;
+static struct cpu cpus[NCPU];
+static struct spinlock wait_lock, pid_lock;
 static int nextpid = 1;
 static struct proc *initproc;
 
@@ -48,8 +48,8 @@ free_user_pages(pagetable_t table, uint64 sz)
   vmfree(table);
 }
 
-/* 销毁一个已经由调用方独占处理的进程槽：收回用户空间、trapframe 与内核栈，再清空资源指针。
- * 最后设为 UNUSED，只有资源真正回收后该槽才能被 allocproc 再次使用；也覆盖创建中途失败的清理。 */
+/* 调用方已把槽保留为 USED 且不持有锁，先归还内存，再在本进程锁下发布 UNUSED。
+ * 锁本身不清零，下一轮 allocproc 可以安全复用；其他进程直到最后一步都看不到空槽。 */
 static void
 freeproc(struct proc *p)
 {
@@ -65,7 +65,12 @@ freeproc(struct proc *p)
   p->heap_start = 0;
   p->parent = 0;
   p->chan = 0;
+  p->pid = p->xstatus = p->killed = 0;
+  p->cpu_ticks = p->last_slice_ticks = p->tickets = 0;
+  p->base_priority = p->priority = p->wait_ticks = 0;
+  acquire(&p->lock);
   p->state = UNUSED;
+  release(&p->lock);
 }
 
 /* 新进程第一次被调度时从这里开始，直接进入用户态返回准备流程。
@@ -73,6 +78,8 @@ freeproc(struct proc *p)
 static void
 forkret(void)
 {
+  /* 首次切入没有走过 sched 的返回半程，须由这里释放调度器跨 swtch 交来的进程锁。 */
+  release(&myproc()->lock);
   usertrapret();
 }
 
@@ -83,20 +90,33 @@ allocproc(void)
 {
   struct proc *p = 0;
 
-  for (int i = 0; i < NPROC; i++)
+  for (int i = 0; i < NPROC; i++) {
+    acquire(&procs[i].lock);
     if (procs[i].state == UNUSED) {
+      procs[i].state = USED;
       p = &procs[i];
+      release(&procs[i].lock);
       break;
     }
+    release(&procs[i].lock);
+  }
   if (p == 0)
     return 0;
 
-  /* 复用槽前清除上一轮元数据，再设置 USED，保证错误清理只看到本次已经取得的资源。
-   * 内核栈与 trapframe 均通过 kalloc 取独占页，页表中的 trapframe 映射指向本进程的物理页。 */
-  for (uint64 i = 0; i < sizeof(*p); i++)
-    ((char *)p)[i] = 0;
-  p->state = USED;
+  /* USED 槽只有创建者能装配；只清资源与 context，保留已经初始化的进程锁。
+   * PID 在独立锁下领取，失败回收时直到最后才把槽重新发布为 UNUSED。 */
+  acquire(&pid_lock);
   p->pid = nextpid++;
+  release(&pid_lock);
+  p->parent = 0;
+  p->chan = 0;
+  p->killed = p->xstatus = 0;
+  p->sz = p->heap_start = 0;
+  p->cpu_ticks = p->last_slice_ticks = p->wait_ticks = 0;
+  p->tickets = 7 + COURSE_SID % 13;
+  p->base_priority = p->priority = 1;
+  for (uint64 i = 0; i < sizeof(p->context); i++)
+    ((char *)&p->context)[i] = 0;
   p->kstack = kalloc();
   p->trapframe = (struct trapframe *)kalloc();
   if (p->kstack == 0 || p->trapframe == 0)
@@ -218,7 +238,7 @@ proc_exec(struct proc *p, const char *name)
 uint64
 proc_sbrk(int n)
 {
-  struct proc *p = current;
+  struct proc *p = myproc();
   uint64 old = p->sz;
   if (n > 0) {
     if ((uint64)n > TRAPFRAME - old ||
@@ -256,8 +276,8 @@ proc_dump_poll(void)
     dump_pending = 0;
     intr_on();
     kprintf("MEMORY free=%lu managed=%lu pid=%d\n", kfreecount(), kpagecount(),
-            current->pid);
-    dump_pagetable(current->pagetable);
+            myproc()->pid);
+    dump_pagetable(myproc()->pagetable);
   }
   if (enabled)
     intr_on();
@@ -265,11 +285,34 @@ proc_dump_poll(void)
     intr_off();
 }
 
-/* 创建并装入第一个用户程序 sh，完整装配后先 dump，再设为 RUNNABLE 交给调度器。
- * 这里的 initproc 就是 sh，作为后续孤儿进程的收养者；首份 dump 出现在用户指令执行之前。 */
+/* 根据内核 tp 寄存器定位本 CPU；启动代码只放行 hart 0，数组仍明确区分 CPU 私有现场。 */
+struct cpu *
+mycpu(void)
+{
+  uint64 id = r_tp();
+  if (id >= NCPU)
+    panic("bad hart id");
+  return &cpus[id];
+}
+
+/* 返回调度器当前选中的进程，纯调度或启动上下文返回空指针。 */
+struct proc *
+myproc(void)
+{
+  return mycpu()->proc;
+}
+
+/* 初始化所有锁后创建首个 sh；页表 dump 发生在首条用户指令前。
+ * 首进程的 RUNNABLE 状态只在本进程锁下发布，之后由调度器选中。 */
 void
 procinit(void)
 {
+  initlock(&wait_lock, "wait");
+  initlock(&pid_lock, "pid");
+  for (int i = 0; i < NPROC; i++)
+    initlock(&procs[i].lock, "proc");
+  for (int i = 0; i < NCPU; i++)
+    cpus[i].rr_cursor = -1;
   struct proc *init = allocproc();
   if (init == 0 || proc_exec(init, "sh") < 0) {
     kprintf("lab2: shell init failed\n");
@@ -278,73 +321,192 @@ procinit(void)
   }
   initproc = init;
   dump_pagetable(init->pagetable);
+  acquire(&init->lock);
   init->state = RUNNABLE;
+  release(&init->lock);
 }
 
-/* 取得调度器设置的当前进程指针，供系统调用和用户陷入使用；启动/纯调度上下文可能没有 current。 */
-struct proc *
-myproc(void)
+/* 切出进程前确认只持有本进程锁、状态已经离开 RUNNING，且中断处于关闭状态。
+ * intena 属于被挂起的内核执行流，保存后由 swtch 转到 CPU 独立的调度器栈。 */
+static void
+sched(void)
 {
-  return current;
+  struct proc *p = myproc();
+  struct cpu *c = mycpu();
+  if (!p || !holding(&p->lock) || c->noff != 1 ||
+      p->state == RUNNING || intr_get())
+    panic("sched invariant");
+  int enabled = c->intena;
+  swtch(&p->context, &c->context);
+  c->intena = enabled;
 }
 
-/* 扫描可运行进程，设置 current 和 RUNNING 后用 swtch 从调度器栈切入进程内核栈。
- * 进程 yield/sleep/exit 时切回这里，清除 current 再继续扫描；无任务时 wfi 等待中断事件。 */
+/* 从轮转游标的下一槽开始扫描，记录当前最高优先级；同级首个候选自然轮转。
+ * 返回的只是槽号，实际切换前仍需重取该槽锁并确认 RUNNABLE。 */
+static int
+pick_runnable(struct cpu *c)
+{
+  int best = -1, priority = -1;
+  for (int step = 1; step <= NPROC; step++) {
+    int i = (c->rr_cursor + step) % NPROC;
+    struct proc *p = &procs[i];
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->priority > priority) {
+      best = i;
+      priority = p->priority;
+    }
+    release(&p->lock);
+  }
+  return best;
+}
+
+/* CPU 在自身调度器栈上选进程；跨 swtch 持有被选进程锁，返回后再释放。
+ * 每轮先开中断接收唤醒事件，空闲时以 wfi 等下一次中断，避免关中断空转。 */
 void
 scheduler(void)
 {
+  struct cpu *c = mycpu();
+  c->proc = 0;
   for (;;) {
     intr_on();
-    for (int i = 0; i < NPROC; i++) {
-      struct proc *p = &procs[i];
-      intr_off();
-      /* 检查状态到切换之间关闭本核中断，保证设备唤醒与调度状态交接不被交错破坏。
-       * swtch 返回说明该进程已经主动交还执行权；它在交还前已设置对应的 RUNNABLE/SLEEPING/ZOMBIE 状态。 */
-      if (p->state == RUNNABLE) {
-        current = p;
-        p->state = RUNNING;
-        swtch(&scheduler_context, &p->context);
-        current = 0;
-      }
+    intr_off();
+    int index = pick_runnable(c);
+    if (index < 0) {
       intr_on();
+      asm volatile("wfi");
+      continue;
     }
-    asm volatile("wfi");
+    struct proc *p = &procs[index];
+    acquire(&p->lock);
+    if (p->state == RUNNABLE) {
+      /* 分发前重置当前片长；低优先级进程通过老化升到高档后，运行一次便回到基础档。
+       * 轮转游标在此推进，调度器返回时的状态由进程自身在 sched 前发布。 */
+      p->last_slice_ticks = 0;
+      p->wait_ticks = 0;
+      p->priority = p->base_priority;
+      p->state = RUNNING;
+      c->rr_cursor = index;
+      c->proc = p;
+      swtch(&c->context, &p->context);
+      c->proc = 0;
+      c->intena = 0;
+    }
+    release(&p->lock);
   }
 }
 
-/* 让出当前 CPU：先把自己放回 RUNNABLE，再保存内核现场并恢复调度器现场。
- * 下一次被选中时，从本次 swtch 返回后继续执行，用户寄存器仍保存在各自 trapframe 中。 */
+/* 主动或时钟抢占都把 RUNNING 改回 RUNNABLE，再由 sched 保存内核现场。
+ * 从调度器再次选中本进程时，执行流回到 sched 后释放其唯一持有的进程锁。 */
 void
 proc_yield(void)
 {
-  struct proc *p = current;
-  intr_off();
+  struct proc *p = myproc();
+  acquire(&p->lock);
   p->state = RUNNABLE;
-  swtch(&p->context, &scheduler_context);
+  sched();
+  release(&p->lock);
 }
 
-/* 调用方在关闭中断且已确认条件未满足时登记 chan，再设为 SLEEPING 并切回调度器。
- * chan 只是等待条件标识；被唤醒重新运行后清掉它，调用方还需循环复查实际条件。 */
+/* 调用方持有条件锁进入；先取得进程锁再释放条件锁，消除检查与休眠之间的丢失唤醒窗口。
+ * 醒来后恢复原条件锁，调用方还需重新检查条件，不能把一次唤醒当成条件已成立。 */
 void
-proc_sleep(void *chan)
+proc_sleep(void *chan, struct spinlock *condition)
 {
-  struct proc *p = current;
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  release(condition);
   p->chan = chan;
   p->state = SLEEPING;
-  swtch(&p->context, &scheduler_context);
+  sched();
   p->chan = 0;
+  release(&p->lock);
+  acquire(condition);
 }
 
-/* 把同一 chan 上的睡眠进程改为 RUNNABLE，只登记可运行状态，不在中断里直接执行该进程。
- * 当前调用来自 UART 或已有中断保护的退出路径，配合 sleep 的原子登记避免丢失唤醒。 */
+/* 唤醒者持目标进程锁修改状态；跳过当前进程，避免退出路径已持自身锁时再次递归获取。
+ * 中断处理器只发布 RUNNABLE，不直接切换栈，实际分发仍由调度器决定。 */
 void
 proc_wakeup(void *chan)
 {
+  struct proc *self = myproc();
   for (int i = 0; i < NPROC; i++) {
     struct proc *p = &procs[i];
+    if (p == self)
+      continue;
+    acquire(&p->lock);
     if (p->state == SLEEPING && p->chan == chan)
       p->state = RUNNABLE;
+    release(&p->lock);
   }
+}
+
+/* 用户态时钟中断才计入进程 CPU 时间；内核态中断只维护全局时钟，不抬高测试采样值。
+ * 当前片长由调度器在每次分发前清零，离开 CPU 后仍保留最后完成的长度供查询。 */
+void
+proc_account_user_tick(void)
+{
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  p->cpu_ticks++;
+  p->last_slice_ticks++;
+  release(&p->lock);
+}
+
+/* ID 9 只对正在等待的低优先级进程计时；满 8 次时钟中断提升一级。
+ * 提升只影响下次选取，进程真正运行一次后由调度器恢复基础优先级。 */
+void
+proc_age_runnable(void)
+{
+  for (int i = 0; i < NPROC; i++) {
+    struct proc *p = &procs[i];
+    acquire(&p->lock);
+    if (p->state == RUNNABLE && p->base_priority == 0 && p->priority == 0 &&
+        ++p->wait_ticks >= 8) {
+      p->priority = 1;
+      p->wait_ticks = 0;
+    }
+    release(&p->lock);
+  }
+}
+
+/* 查存活进程的两项统计，在进程锁下只读出快照；用户地址复制留给系统调用层解锁后完成。
+ * pid=-1 查询自身，已退出或仍在创建中的槽均不作为可观测目标。 */
+int
+proc_schedstat(int pid, int *cpu_ticks, int *slice_ticks)
+{
+  if (pid == -1)
+    pid = myproc()->pid;
+  if (pid < 1)
+    return -1;
+  for (int i = 0; i < NPROC; i++) {
+    struct proc *p = &procs[i];
+    acquire(&p->lock);
+    if (p->pid == pid && (p->state == RUNNABLE || p->state == RUNNING ||
+                          p->state == SLEEPING)) {
+      *cpu_ticks = p->cpu_ticks;
+      *slice_ticks = p->last_slice_ticks;
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}
+
+/* setickets 保存课程 ABI 数值；ID 9 用 1 表示基础低级、其他正数表示基础高级。
+ * 进程当前正在运行，本次改变会在下次让出后参与选择，fork 子进程沿用父设置。 */
+int
+proc_setickets(int tickets)
+{
+  if (tickets < 1)
+    return -1;
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  p->tickets = tickets;
+  p->base_priority = p->priority = tickets > 1;
+  p->wait_ticks = 0;
+  release(&p->lock);
+  return 0;
 }
 
 /* 建立子进程的独立页和上下文，继承父地址边界并逐页深拷贝；失败清理子资源，父进程保持原样。
@@ -352,7 +514,7 @@ proc_wakeup(void *chan)
 int
 proc_fork(void)
 {
-  struct proc *parent = current;
+  struct proc *parent = myproc();
   struct proc *child = allocproc();
 
   if (child == 0)
@@ -365,8 +527,16 @@ proc_fork(void)
    * 复制得到的 kernel_sp 等跳板字段由子首次 usertrapret 重写，避免下一次陷入误用父栈。 */
   *child->trapframe = *parent->trapframe;
   child->trapframe->a0 = 0;
+  child->tickets = parent->tickets;
+  child->base_priority = child->priority = parent->base_priority;
+  /* 父子关系先受 wait_lock 保护，再在子进程锁下发布 RUNNABLE；父进程 wait 不会漏看新子进程。
+   * 统计从零开始，优先级/票数继承父进程的显式设置，之后子进程可自行 setickets。 */
+  acquire(&wait_lock);
+  acquire(&child->lock);
   child->parent = parent;
   child->state = RUNNABLE;
+  release(&child->lock);
+  release(&wait_lock);
   return child->pid;
 
 fail:
@@ -379,36 +549,39 @@ fail:
 int
 proc_wait(int *status)
 {
-  struct proc *parent = current;
+  struct proc *parent = myproc();
 
+  acquire(&wait_lock);
   for (;;) {
     int found = 0;
-    intr_off();
     for (int i = 0; i < NPROC; i++) {
       struct proc *child = &procs[i];
       if (child->parent != parent)
         continue;
       found = 1;
+      acquire(&child->lock);
       if (child->state == ZOMBIE) {
         int pid = child->pid;
         if (status)
           *status = child->xstatus;
-
-        /* 已认领的僵尸进程不会再次运行，可以先开放中断再做大范围页回收，保持 UART/时钟响应。
-         * 释放完资源后才返回 PID，此时进程槽已经恢复 UNUSED，父进程也只回收该子进程一次。 */
-        intr_on();
+        /* 在 wait_lock 与子锁下认领僵尸，再放开两把锁执行较长的页回收。
+         * USED 阻止 allocproc 抢走槽；freeproc 最后发布 UNUSED，退出码只写给父亲一次。 */
+        child->state = USED;
+        child->parent = 0;
+        release(&child->lock);
+        release(&wait_lock);
         freeproc(child);
         return pid;
       }
+      release(&child->lock);
     }
     if (!found) {
-      intr_on();
+      release(&wait_lock);
       return -1;
     }
-    /* 仍有子进程但尚未退出，父进程以自身指针作为等待通道，关闭中断完成“检查→登记睡眠”。
-     * 子退出会在相同通道 wakeup；恢复后重新扫描，避免把一次唤醒误当成已有可回收子进程。 */
-    proc_sleep(parent);
-    intr_on();
+    /* sleep 先取得自己的进程锁再释放 wait_lock；exit 持 wait_lock 唤醒父亲。
+     * 两端沿同一锁顺序交接，父亲醒来仍持 wait_lock 并重新扫描实际状态。 */
+    proc_sleep(parent, &wait_lock);
   }
 }
 
@@ -417,22 +590,31 @@ proc_wait(int *status)
 void
 proc_exit(int status)
 {
-  struct proc *p = current;
-  intr_off();
+  struct proc *p = myproc();
+  int wake_init = 0;
+  acquire(&wait_lock);
   for (int i = 0; i < NPROC; i++) {
-    if (procs[i].parent == p) {
-      procs[i].parent = initproc;
-      if (procs[i].state == ZOMBIE)
-        proc_wakeup(initproc);
+    struct proc *child = &procs[i];
+    if (child == p)
+      continue;
+    acquire(&child->lock);
+    if (child->parent == p) {
+      child->parent = initproc;
+      if (child->state == ZOMBIE)
+        wake_init = 1;
     }
+    release(&child->lock);
   }
-  /* 先发布退出状态与 ZOMBIE，再唤醒父进程，使父亲恢复后能观察到完整的退出结果。
-   * 切回调度器后本进程不再设为 RUNNABLE，尾部循环仅防止违反状态机的意外返回。 */
-  p->xstatus = status;
-  p->state = ZOMBIE;
+  if (wake_init)
+    proc_wakeup(initproc);
   if (p->parent)
     proc_wakeup(p->parent);
-  swtch(&p->context, &scheduler_context);
-  for (;;)
-    ;
+  /* 等待关系和唤醒在 wait_lock 下完成，随后只持自身锁发布 ZOMBIE 并切走。
+   * c->proc 保留到调度器恢复，父亲稍后回收内核栈；当前执行流不能自释放。 */
+  acquire(&p->lock);
+  p->xstatus = status;
+  p->state = ZOMBIE;
+  release(&wait_lock);
+  sched();
+  panic("zombie resumed");
 }

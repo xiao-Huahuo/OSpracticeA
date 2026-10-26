@@ -1,4 +1,4 @@
-/* Count a burst smaller than the assigned UART ring capacity. */
+/* 统计短于学号指定 UART 环形缓冲容量的一组连续输入。 */
 #include "kernel/types.h"
 #include "kernel/course_sid.h"
 #include "user/user.h"

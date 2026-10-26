@@ -28,6 +28,7 @@
 /* read/write 索引单调递增，差值表示未读数量，对容量取模才得到数组下标。
  * input_line_chars 只跟踪已回显的当前行，用于判断退格是否能删字，与缓冲占用量含义不同。 */
 static uint64 sent_bytes;
+static struct spinlock input_lock;
 static char input[LAB2_BUF_SIZE];
 static uint64 input_read, input_write;
 
@@ -39,6 +40,7 @@ void
 consoleinit(void)
 {
   volatile uint8 *uart = (volatile uint8 *)UART0;
+  initlock(&input_lock, "input");
   uart[UART_FCR] = 1;
   uart[UART_IER] = 1;
 }
@@ -80,11 +82,13 @@ uartintr(void)
   while (uart[UART_LSR] & UART_LSR_DR) {
     int c = uart[UART_RHR];
     int erase;
+    acquire(&input_lock);
     /* Control+P 只登记页表重放请求并唤醒读者，耗时的遍历和打印交给进程上下文。
      * 该控制键不进入输入队列，因此不会成为 Shell 命令的一部分。 */
     if (c == 0x10) {
       proc_dump_request();
       proc_wakeup(input);
+      release(&input_lock);
       continue;
     }
     /* 把终端回车统一为换行，识别两种退格字节；空行退格及满缓冲都在入队前拒绝。
@@ -92,10 +96,14 @@ uartintr(void)
     if (c == '\r')
       c = '\n';
     erase = c == '\b' || c == '\x7f';
-    if (erase && input_line_chars == 0)
+    if (erase && input_line_chars == 0) {
+      release(&input_lock);
       continue;
-    if (input_write - input_read == LAB2_BUF_SIZE)
+    }
+    if (input_write - input_read == LAB2_BUF_SIZE) {
+      release(&input_lock);
       continue;
+    }
     /* 入队后再回显：退格输出退格/空格/退格，普通字符直接发送，换行重置当前行字符数。
      * 字符流模式每字节唤醒；行缓冲模式等换行才唤醒，实际读取长度仍由 sys_read 决定。 */
     input[input_write++ % LAB2_BUF_SIZE] = c;
@@ -110,30 +118,32 @@ uartintr(void)
     }
     if (LAB2_BUF_SEMANTICS == 1 || c == '\n')
       proc_wakeup(input);
+    release(&input_lock);
   }
 }
 
-/* 读取进程是消费者：有字节即取走，空缓冲按 block 参数返回 -1 或睡眠。
- * 检查条件与登记睡眠期间保持本核中断关闭，避免字符在两步之间到来而造成丢失唤醒。 */
+/* 读取进程在 input_lock 下检查和取字节；空缓冲时让 sleep 原子地从此锁交接到进程锁。
+ * 醒来继续循环检查，Control+P 也可唤醒读者做页表重放而不消耗输入字符。 */
 int
 consolegetc(int block)
 {
   int c;
 
-  intr_off();
   for (;;) {
-    /* 睡眠唤醒后先在进程上下文处理重放请求，再重新检查缓冲；唤醒本身不保证已经有可读字节。
-     * 循环检查可同时处理 Control+P 的观测唤醒与 UART 字符到达。 */
+    /* 长输出在无锁的进程上下文执行；缓冲条件仍由 input_lock 独占检查。
+     * sleep 返回时重新取得条件锁，调用方才可继续观察新字节。 */
     proc_dump_poll();
+    acquire(&input_lock);
     if (input_read != input_write)
       break;
     if (!block) {
-      intr_on();
+      release(&input_lock);
       return -1;
     }
-    proc_sleep(input);
+    proc_sleep(input, &input_lock);
+    release(&input_lock);
   }
   c = input[input_read++ % LAB2_BUF_SIZE];
-  intr_on();
+  release(&input_lock);
   return c;
 }

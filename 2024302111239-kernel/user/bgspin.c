@@ -1,4 +1,4 @@
-/* Run the unchanged gifted spin while sh resumes for concurrency acceptance. */
+/* 后台运行原样的 spin，让 Shell 继续接收命令以检查并发调度。 */
 #include "kernel/types.h"
 #include "user/user.h"
 

@@ -1,4 +1,4 @@
-/* User-mode Lab 3 boundary checks; stdin supplies one cross-page read line. */
+/* Lab 3 用户态边界检查：标准输入提供一行跨页读取数据。 */
 #include "kernel/types.h"
 #include "kernel/riscv.h"
 #include "kernel/memlayout.h"

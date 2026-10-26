@@ -10,9 +10,11 @@ void consoleputc(int c);
 void consoleinit(void);
 int consolegetc(int block);
 void kprintf(const char *format, ...);
+void panic(const char *reason) __attribute__((noreturn));
 /* trapinit 安装内核向量并配置外部/时钟中断，uartintr 是由设备中断分发调用的接收入口。
  * 声明中不传进程指针，当前进程与缓冲状态由各模块按自己的单 hart 协议管理。 */
 void trapinit(void);
 void uartintr(void);
+int tick_sleep(int count);
 
 #endif

@@ -1,9 +1,10 @@
-/* 进程管理的数据契约：进程元数据归 proc.c 管理，trapframe/context 布局分别与两种汇编路径一致。
- * 本轮以单 hart 和短暂中断屏蔽协调状态；更改字段顺序前必须同步核对汇编偏移。 */
+/* 进程管理的数据契约：trapframe/context 与两种汇编路径对齐，进程状态由各自的锁保护。
+ * 单核验收仍使用每 CPU 调度上下文；更改 context 字段顺序前必须核对 swtch 偏移。 */
 #ifndef LAB2_PROC_H
 #define LAB2_PROC_H
 
 #include "param.h"
+#include "spinlock.h"
 
 /* 创建从 UNUSED→USED→RUNNABLE，调度在 RUNNABLE/RUNNING 间切换，等待使用 SLEEPING。
  * 退出变为 ZOMBIE，直到父进程 wait 回收资源后才恢复 UNUSED，因此退出与释放是两个阶段。 */
@@ -28,9 +29,19 @@ struct context {
   uint64 s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
 };
 
+/* 调度器使用自己的 context 和栈；noff/intena 记住锁嵌套与切换前的中断状态。
+ * rr_cursor 令同优先级进程从上次选中者之后扫描，避免低槽位反复抢占。 */
+struct proc;
+struct cpu {
+  struct context context;
+  struct proc *proc;
+  int noff, intena, rr_cursor;
+};
+
 /* 进程对象拥有用户页表、用户页、trapframe 和独立内核栈；失败创建及父进程回收统一释放这些资源。
  * parent 连接父子关系，chan 记录睡眠条件，context 使进程恢复到上次让出 CPU 的内核位置。 */
 struct proc {
+  struct spinlock lock;
   enum procstate state;
   int pid, xstatus, killed;
   struct proc *parent;
@@ -43,11 +54,16 @@ struct proc {
    * exec 建立这两个值，fork 继承，sbrk 只改 sz，freeproc 清零；均由进程内核路径维护。 */
   uint64 sz, heap_start;
   struct context context;
+  /* 每次用户态时钟中断累加 cpu_ticks，当前连续片长从调度器切入时重新计数。
+   * setickets 保留用户设置，ID 9 把 1 解释为低优先级、较大值解释为高优先级。 */
+  int cpu_ticks, last_slice_ticks, tickets;
+  int base_priority, priority, wait_ticks;
 };
 
 /* myproc 返回调度器设置的当前进程；procinit 建立首个 sh；sbrk 成功返回旧边界，失败返回全 1。
  * dump_request 可由 UART 登记请求，dump_poll 仅在有当前进程的内核上下文实际打印。 */
 struct proc *myproc(void);
+struct cpu *mycpu(void);
 void procinit(void);
 uint64 proc_sbrk(int n);
 void proc_dump_request(void);
@@ -56,8 +72,12 @@ void proc_dump_poll(void);
  * wakeup 只把匹配等待条件的进程设为可运行，实际何时运行仍由 scheduler 决定。 */
 void scheduler(void) __attribute__((noreturn));
 void proc_yield(void);
-void proc_sleep(void *chan);
+void proc_sleep(void *chan, struct spinlock *condition);
 void proc_wakeup(void *chan);
+void proc_account_user_tick(void);
+void proc_age_runnable(void);
+int proc_schedstat(int pid, int *cpu_ticks, int *slice_ticks);
+int proc_setickets(int tickets);
 /* fork 为父子建立独立用户内存，exec 用完整新空间替换旧空间，wait 等待并回收退出的子进程。
  * swtch(old,new) 的两个参数必须指向与汇编偏移一致的 context，切换后继续的是新 context 的 ra。 */
 int proc_fork(void);

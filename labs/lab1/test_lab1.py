@@ -1,4 +1,4 @@
-"""Check the Lab 1 serial contract against a real QEMU cold boot."""
+"""通过真实 QEMU 冷启动核对 Lab 1 串口输出契约。"""
 
 from pathlib import Path
 import subprocess

@@ -1,7 +1,6 @@
-"""Build page-separated Lab 3 images without editing gifted linker/build rules.
+"""在宿主机生成按页分段的用户镜像，同时保持课程链接脚本与程序表原样。
 
-Runs on the host. ELF64 symbols carry the actual entry, writable boundary and
-BSS end into a parallel table keyed by the unchanged course image address.
+ELF64 符号给出真实入口、可写段起点与 BSS 末尾；并列表按赠送程序表的镜像地址关联这些信息。
 """
 
 import argparse
@@ -55,7 +54,7 @@ def build(args: argparse.Namespace) -> None:
     sources = [f"user/{name}.c", "user/ulib.c", "user/printf.c",
                "user/usys.S", "user/common.c"]
     # 课程测试共用采样函数；仅给 Lab 4 测试链接，避免改变旧用户程序的映像布局。
-    if name in ("bench", "lottery_test", "stride_test"):
+    if name in ("bench", "lottery_test", "stride_test", "priority9"):
         sources.append("user/lab4_common.c")
     for source in sources:
         obj = directory / (Path(source).stem + ".o")

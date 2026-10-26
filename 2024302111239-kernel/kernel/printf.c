@@ -2,6 +2,7 @@
  * 内核为 freestanding 环境，因此实现所需格式转换，不依赖宿主机 printf 或动态内存。 */
 #include <stdarg.h>
 #include "types.h"
+#include "riscv.h"
 #include "defs.h"
 
 /* 用“取余得到末位、整除去掉末位”把整数转为指定进制，所得字符顺序与显示顺序相反。
@@ -99,4 +100,14 @@ kprintf(const char *format, ...)
   }
   /* 结束可变参数遍历，与 va_start 配对；缓冲与状态均位于当前调用栈，无跨调用的格式化缓存。 */
   va_end(args);
+}
+
+/* 锁、状态机或页表不变量破坏后保留诊断文本并停机；普通用户错误由系统调用返回 -1。 */
+void
+panic(const char *reason)
+{
+  intr_off();
+  kprintf("panic: %s\n", reason);
+  for (;;)
+    asm volatile("wfi");
 }

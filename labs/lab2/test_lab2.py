@@ -1,4 +1,4 @@
-"""Exercise the Lab 2 shell, traps, UART input, and Lab 1 boot output in QEMU."""
+"""在 QEMU 中检查 Lab 2 Shell、陷入和 UART 输入，并回归 Lab 1 启动输出。"""
 
 import os
 from pathlib import Path

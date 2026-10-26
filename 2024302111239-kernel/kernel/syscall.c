@@ -150,6 +150,25 @@ sys_wait(void)
   return pid;
 }
 
+/* 先逐页验证两处用户输出地址，再从进程模块取得同一时刻的统计快照。
+ * 进程锁只保护读取；解锁后 copyout，避免用户页表操作进入进程自旋锁临界区。 */
+static int
+sys_schedstat(void)
+{
+  struct proc *self = myproc();
+  uint64 cpu_va = argaddr(1), slice_va = argaddr(2);
+  int cpu_ticks, slice_ticks;
+
+  if (vmcheck(self->pagetable, cpu_va, sizeof(int), 1) < 0 ||
+      vmcheck(self->pagetable, slice_va, sizeof(int), 1) < 0 ||
+      proc_schedstat(argint(0), &cpu_ticks, &slice_ticks) < 0)
+    return -1;
+  if (copyout(self->pagetable, cpu_va, &cpu_ticks, sizeof(cpu_ticks)) < 0 ||
+      copyout(self->pagetable, slice_va, &slice_ticks, sizeof(slice_ticks)) < 0)
+    return -1;
+  return 0;
+}
+
 /* 分发号来自 a7，正常/错误结果统一写回 a0；初始设为 -1，使未知或尚未实现的编号自然返回错误。
  * 返回类型保留完整 64 位，可承载 sbrk 的旧堆地址；exit 按约定直接结束进程，不走普通返回路径。 */
 void
@@ -169,6 +188,10 @@ syscall(void)
   case SYS_getpid: result = p->pid; break;
   case SYS_sbrk: result = proc_sbrk(argint(0)); break;
   case SYS_write: result = sys_write(); break;
+  case SYS_pause: result = tick_sleep(argint(0)); break;
+  case SYS_schedstat: result = sys_schedstat(); break;
+  case SYS_time_rdtime: result = r_time(); break;
+  case SYS_setickets: result = proc_setickets(argint(0)); break;
   default: break;
   }
   p->trapframe->a0 = result;

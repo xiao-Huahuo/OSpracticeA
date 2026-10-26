@@ -13,6 +13,9 @@
 extern char trampoline[], uservec[], userret[];
 extern void kernelvec(void);
 extern void syscall(void);
+/* tickslock 同时保护休眠条件与全局 tick 计数；时钟唤醒按“条件锁→进程锁”顺序执行。 */
+static struct spinlock tickslock;
+static uint64 ticks;
 
 /* scause 最高位置 1 表示中断，低位 9/5 分别为 S 态外部/时钟中断；返回 1/2 供上层区分。
  * 返回 0 表示不属于已处理设备事件，由调用方决定将用户进程终止还是报告内核异常。 */
@@ -36,6 +39,11 @@ devintr(void)
     /* 时钟到期后重新设置比较值，时间间隔读取 LAB2_TICK；返回专用标识 2，使用户陷入路径可触发让出。
      * 这里访问时间 CSR 而非 CLINT MMIO，因此内核页表无需为本时钟路径额外映射 CLINT。 */
     w_stimecmp(r_time() + 1000000ULL * LAB2_TICK);
+    acquire(&tickslock);
+    ticks++;
+    proc_wakeup(&ticks);
+    release(&tickslock);
+    proc_age_runnable();
     return 2;
   }
   return 0;
@@ -49,10 +57,33 @@ trapinit(void)
   volatile uint32 *priority = (volatile uint32 *)(PLIC + UART0_IRQ * 4);
   volatile uint32 *enable = (volatile uint32 *)PLIC_SENABLE(0);
 
+  initlock(&tickslock, "ticks");
   w_stvec((uint64)kernelvec);
   *priority = 1;
   *enable |= 1 << UART0_IRQ;
   w_sie(r_sie() | SIE_SEIE | SIE_STIE);
+}
+
+/* pause(n) 在 tickslock 下读起点并睡眠，时钟中断在同一锁下递增和唤醒。
+ * 休眠会暂时交出条件锁，恢复后重新检查计数；n=0 直接完成，负数返回参数错误。 */
+int
+tick_sleep(int count)
+{
+  if (count < 0)
+    return -1;
+  if (count == 0)
+    return 0;
+  acquire(&tickslock);
+  uint64 start = ticks;
+  while (ticks - start < (uint64)count) {
+    if (myproc()->killed) {
+      release(&tickslock);
+      return -1;
+    }
+    proc_sleep(&ticks, &tickslock);
+  }
+  release(&tickslock);
+  return 0;
 }
 
 /* 用户陷入后第一步切 stvec 到 kernelvec，防止内核执行期间再次中断时错误覆盖用户 trapframe。
@@ -76,6 +107,7 @@ usertrap(void)
     kprintf("lab3: user trap pid=%d cause=%lx va=%lx\n", p->pid, r_scause(), r_stval());
     p->killed = 1;
   } else if (interrupt == 2) {
+    proc_account_user_tick();
     proc_yield();
   }
   /* 异常进程在返回用户态前退出，正常进程可在当前内核上下文处理 Control+P 的观测请求。
