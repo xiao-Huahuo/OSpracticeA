@@ -40,6 +40,8 @@ UPROGS += badecall bufstorm inputcheck badptr badaccess memcap vmcheck bgspin
 UPROGS += bench lottery_test stride_test
 # 学号策略 ID 9 的两段观测用例也内嵌进内核，供现场从 sh 直接执行。
 UPROGS += priority9
+# Lab 5 课程赠送的三个测试程序进入同一内嵌程序表。
+UPROGS += zerocopy cowpair echo
 kernel/userimg.S: user-flat/badecall.bin user-flat/bufstorm.bin \
                   user-flat/inputcheck.bin user-flat/badptr.bin
 

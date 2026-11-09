@@ -65,9 +65,12 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 │   ├── lottery_test.c        # Lab 4 彩票策略测试，赠送件
 │   ├── stride_test.c         # Lab 4 步长策略测试，赠送件
 │   ├── priority9.c           # 学号策略的优先级与老化观测，个人实现
+│   ├── zerocopy.c            # Lab 5 fork 后立即 exec 测试，赠送件
+│   ├── cowpair.c             # Lab 5 配对写时复制测试，赠送件
+│   ├── echo.c                # Lab 5 参数栈检查程序，赠送件
 │   ├── printf.c              # 用户态格式化输出，课程赠送件
 │   ├── user.ld               # 地址 0 的用户程序链接规则，课程赠送件
-│   ├── sh.c                  # 交互式 Shell，课程赠送件
+│   ├── sh.c                  # 支持参数分词的 Lab 5 Shell，课程赠送件
 │   ├── hi.c                  # 用户程序冒烟测试，课程赠送件
 │   ├── spin.c                # 忙循环用户程序，课程赠送件
 │   ├── badecall.c            # 官方非法调用测试的构建入口
@@ -84,7 +87,7 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
     ├── memlayout.h           # QEMU virt 物理地址布局，课程预置
     ├── types.h               # 内核基础类型，课程预置
     ├── course_sid.h          # 学号派生参数，课程预置
-    ├── syscall.h             # Lab 2～4 系统调用号，课程赠送件
+    ├── syscall.h             # Lab 2～5 系统调用号，课程赠送件
     ├── stat.h                # 用户库依赖的 ABI 头，课程赠送件
     ├── fcntl.h               # 文件标志位，课程赠送件
     ├── vm.h                  # 用户库依赖的内存接口头，课程赠送件
@@ -117,6 +120,8 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 Lab 1 的启动输出与 Lab 2 的串口、陷入和 Shell 交互保持通过。Lab 3 已接通按学号顺序与配额管理的物理页位图、Sv39 映射失败回滚、代码 RX 与数据/栈 RW 权限、两页无映射 guard，以及逐页检查的 copyin/copyout/copyinstr。
 
 Lab 4 V3 说明书与 v2 包已归档，课程系统调用号、用户桩和三个用户测试已合入；个人 `user/common.c` 继续服务 Shell 退格，课程测试的同名辅助实现以 `user/lab4_common.c` 独立链接。当前调度器使用每进程锁和独立 `struct cpu`，用户态时钟中断可以抢占；输入与时钟等待在条件锁和进程锁之间原子交接。学号策略 ID 9 使用两级优先级，低档进程等待 8 tick 后临时提升。
+
+Lab 5 V3 说明书与 v2 包已归档，赠送的参数分词 Shell、`pmc` 声明和三个测试已接入；写时复制、引用计数和参数栈正在实现。
 
 fork 深拷贝用户页并跳过 guard 空洞，exec 全部成功后才替换旧空间，sbrk 即时分配与回收堆页。首个 sh 装配后自动 dump，Control+P 可在进程上下文重放当前页表与空闲页计数。内嵌用户程序包括 sh、hi、spin、badecall、bufstorm、inputcheck、badptr、badaccess、memcap、vmcheck 和 bgspin。
 
