@@ -58,14 +58,12 @@ Lab 0 以三张图验收，采用仓库根目录下的 `xv6-riscv/` 参考内核
 
 ### 具体机理
 
-1. Shell 等待键盘输入，字符到达后，串口中断把字符送入缓冲区并唤醒 Shell。
-2. Shell 读到完整命令后创建子进程，父进程进入等待，子进程装入要运行的程序。
-3. 子进程输出文字后退出，父进程回收子进程占用的资源。实验沿这个顺序绘制控制流图。
-4. 实验另取程序刚装入的时刻，绘制进程和内存状态，并单独绘制一次时钟中断的过程。
+以下代码位置以仓库根目录中的 `xv6-riscv/` 为基准。
 
-### 机理在代码中
-
-参考树的 [sh.c](../../xv6-riscv/user/sh.c)负责读命令；[proc.c](../../xv6-riscv/kernel/proc.c)负责进程创建、睡眠、调度和回收；[exec.c](../../xv6-riscv/kernel/exec.c)替换程序映像；[trap.c](../../xv6-riscv/kernel/trap.c)处理系统调用和中断。地址空间及设备路径分别看 [vm.c](../../xv6-riscv/kernel/vm.c)、[file.c](../../xv6-riscv/kernel/file.c)和[console.c](../../xv6-riscv/kernel/console.c)。
+1. Shell 等待键盘输入，字符到达后，串口中断把字符送入缓冲区并唤醒 Shell。（代码：[user/sh.c:getcmd](../../xv6-riscv/user/sh.c)、[kernel/uart.c:uartintr](../../xv6-riscv/kernel/uart.c)、[kernel/console.c:consoleread、consoleintr](../../xv6-riscv/kernel/console.c)、[kernel/proc.c:sleep_prepare、wakeup](../../xv6-riscv/kernel/proc.c)）
+2. Shell 读到完整命令后创建子进程，父进程进入等待，子进程装入要运行的程序。（代码：[user/sh.c:main、runcmd](../../xv6-riscv/user/sh.c)、[kernel/proc.c:kfork、kwait](../../xv6-riscv/kernel/proc.c)、[kernel/exec.c:kexec](../../xv6-riscv/kernel/exec.c)）
+3. 子进程输出文字后退出，父进程回收子进程占用的资源。实验沿这个顺序绘制控制流图。（代码：[user/echo.c:main](../../xv6-riscv/user/echo.c)、[kernel/file.c:filewrite](../../xv6-riscv/kernel/file.c)、[kernel/console.c:consolewrite](../../xv6-riscv/kernel/console.c)、[kernel/uart.c:uartwrite](../../xv6-riscv/kernel/uart.c)、[kernel/proc.c:kexit、kwait](../../xv6-riscv/kernel/proc.c)）
+4. 实验另取程序刚装入的时刻，绘制进程和内存状态，并单独绘制一次时钟中断的过程。（代码：[kernel/proc.h:proc](../../xv6-riscv/kernel/proc.h)、[kernel/exec.c:kexec](../../xv6-riscv/kernel/exec.c)、[kernel/vm.c:walk](../../xv6-riscv/kernel/vm.c)、[kernel/trap.c:usertrap、clockintr](../../xv6-riscv/kernel/trap.c)、[kernel/swtch.S:swtch](../../xv6-riscv/kernel/swtch.S)、[kernel/trampoline.S:uservec、userret](../../xv6-riscv/kernel/trampoline.S)）
 
 ## 现场检查点
 

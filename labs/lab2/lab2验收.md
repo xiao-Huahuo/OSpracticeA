@@ -32,14 +32,12 @@ python3 ../labs/lab1/test_lab1.py
 
 ### 具体机理
 
-1. Shell 请求读取键盘时，CPU 记录返回位置并进入内核，跳板代码保存用户寄存器，切换到内核栈。
-2. 如果输入缓冲区为空，内核让 Shell 睡眠，CPU 可以运行其他进程。
-3. 按键到达后，串口产生中断，内核把字符放入环形缓冲区并唤醒 Shell。
-4. Shell 再次运行时，内核把字符交给 Shell，恢复用户现场。Shell 收齐命令后启动相应程序。
+以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-### 机理在代码中
-
-赠送的 [trampoline.S](../../2024302111239-kernel/kernel/trampoline.S)与 [proc.h](../../2024302111239-kernel/kernel/proc.h)共同规定寄存器保存区的布局；[trap.c](../../2024302111239-kernel/kernel/trap.c)区分系统调用、设备中断和异常；[syscall.c](../../2024302111239-kernel/kernel/syscall.c)取参数、检查用户地址并分发服务；[console.c](../../2024302111239-kernel/kernel/console.c)维护输入缓冲；[proc.c](../../2024302111239-kernel/kernel/proc.c)启动首个 Shell 并管理进程。
+1. Shell 请求读取键盘时，CPU 记录返回位置并进入内核，跳板代码保存用户寄存器，切换到内核栈。（代码：[user/sh.c:main](../../2024302111239-kernel/user/sh.c)、[user/usys.pl:entry](../../2024302111239-kernel/user/usys.pl)、[kernel/trampoline.S:uservec](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/syscall.c:sys_read](../../2024302111239-kernel/kernel/syscall.c)）
+2. 如果输入缓冲区为空，内核让 Shell 睡眠，CPU 可以运行其他进程。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_sleep、scheduler](../../2024302111239-kernel/kernel/proc.c)）
+3. 按键到达后，串口产生中断，内核把字符放入环形缓冲区并唤醒 Shell。（代码：[kernel/trap.c:devintr](../../2024302111239-kernel/kernel/trap.c)、[kernel/console.c:uartintr](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_wakeup](../../2024302111239-kernel/kernel/proc.c)）
+4. Shell 再次运行时，内核把字符交给 Shell，恢复用户现场。Shell 收齐命令后启动相应程序。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/syscall.c:sys_read](../../2024302111239-kernel/kernel/syscall.c)、[kernel/trap.c:usertrapret](../../2024302111239-kernel/kernel/trap.c)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[user/sh.c:main](../../2024302111239-kernel/user/sh.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -47,16 +45,16 @@ python3 ../labs/lab1/test_lab1.py
 
 涉及文件：`user/usys.pl`、`kernel/syscall.h`、`kernel/riscv.h`、`kernel/trampoline.S`、`kernel/proc.h`、`kernel/trap.c`、`kernel/syscall.c`。
 
-基本回答：用户桩把调用号放在 `a7`、参数放在 `a0`～`a2` 后执行 `ecall`；硬件记录 `sepc/scause/sstatus`，跳板保存寄存器并切到内核环境。`usertrap` 只在系统调用时把返回地址加 4，分发后由 `usertrapret` 和 `userret` 恢复现场，最后 `sret` 回到 U 态下一条指令。
+基本回答：用户桩先把调用号放进 `a7`、参数放入 `a0`～`a2`，随后执行 `ecall`。CPU 记录返回位置和陷入原因，跳板保存寄存器并切到内核栈。内核把返回地址加 4，按调用号处理请求并将结果写回 `a0`，再恢复现场，通过 `sret` 回到用户态。
 
 ### 第二题：个人输入缓冲区在哪里，改成 8 字节会出现什么？
 
 涉及文件：`kernel/course_sid.h`、`kernel/console.c`、`kernel/trap.c`、`kernel/proc.c`、`kernel/syscall.c`。
 
-基本回答：`course_sid.h` 规定当前容量 128 字节和字符流唤醒；UART 中断把字节写入 `console.c` 的环形缓冲并唤醒读者，`sys_read` 经 `consolegetc` 取走字符，空缓冲时进程睡眠。若容量改成 8，读者来不及消费时第 9 个字节会被丢弃，长命令或连续输入可能缺字。
+基本回答：`course_sid.h` 指定 128 字节的环形输入缓冲和逐字符唤醒方式。若容量改为 8 字节，在已有 8 字节尚未读走时，第 9 个字符会因缓冲已满而丢弃，连续输入就会缺字。
 
 ### 第三题：到哪里指出中断向量切换和系统调用分发？
 
 涉及文件：`kernel/trampoline.S`、`kernel/kernelvec.S`、`kernel/trap.c`、`kernel/syscall.c`、`kernel/syscall.h`、`user/usys.pl`。
 
-基本回答：`trap.c` 的 `trapinit/usertrap` 将 `stvec` 指向 `kernelvec`，`usertrapret` 在返回用户态前切到 `uservec`；`usertrap` 按 `scause` 区分系统调用与设备中断。`syscall.c` 的 `syscall()` 读取 `a7`，按 `syscall.h` 的编号分发并把结果写回 `a0`。
+基本回答：内核运行期间，`trap.c` 将陷入入口 `stvec` 指向 `kernelvec`，返回用户态前改为 `uservec`，使两种状态使用各自的现场保存路径。系统调用发生后，`syscall.c` 根据 `a7` 中的编号选择处理函数，再将结果写回 `a0`。

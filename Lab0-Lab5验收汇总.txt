@@ -59,14 +59,12 @@ Lab 0 以三张图验收，采用仓库根目录下的 `xv6-riscv/` 参考内核
 
 ### 具体机理
 
-1. Shell 等待键盘输入，字符到达后，串口中断把字符送入缓冲区并唤醒 Shell。
-2. Shell 读到完整命令后创建子进程，父进程进入等待，子进程装入要运行的程序。
-3. 子进程输出文字后退出，父进程回收子进程占用的资源。实验沿这个顺序绘制控制流图。
-4. 实验另取程序刚装入的时刻，绘制进程和内存状态，并单独绘制一次时钟中断的过程。
+以下代码位置以仓库根目录中的 `xv6-riscv/` 为基准。
 
-### 机理在代码中
-
-参考树的 [sh.c](../../xv6-riscv/user/sh.c)负责读命令；[proc.c](../../xv6-riscv/kernel/proc.c)负责进程创建、睡眠、调度和回收；[exec.c](../../xv6-riscv/kernel/exec.c)替换程序映像；[trap.c](../../xv6-riscv/kernel/trap.c)处理系统调用和中断。地址空间及设备路径分别看 [vm.c](../../xv6-riscv/kernel/vm.c)、[file.c](../../xv6-riscv/kernel/file.c)和[console.c](../../xv6-riscv/kernel/console.c)。
+1. Shell 等待键盘输入，字符到达后，串口中断把字符送入缓冲区并唤醒 Shell。（代码：[user/sh.c:getcmd](../../xv6-riscv/user/sh.c)、[kernel/uart.c:uartintr](../../xv6-riscv/kernel/uart.c)、[kernel/console.c:consoleread、consoleintr](../../xv6-riscv/kernel/console.c)、[kernel/proc.c:sleep_prepare、wakeup](../../xv6-riscv/kernel/proc.c)）
+2. Shell 读到完整命令后创建子进程，父进程进入等待，子进程装入要运行的程序。（代码：[user/sh.c:main、runcmd](../../xv6-riscv/user/sh.c)、[kernel/proc.c:kfork、kwait](../../xv6-riscv/kernel/proc.c)、[kernel/exec.c:kexec](../../xv6-riscv/kernel/exec.c)）
+3. 子进程输出文字后退出，父进程回收子进程占用的资源。实验沿这个顺序绘制控制流图。（代码：[user/echo.c:main](../../xv6-riscv/user/echo.c)、[kernel/file.c:filewrite](../../xv6-riscv/kernel/file.c)、[kernel/console.c:consolewrite](../../xv6-riscv/kernel/console.c)、[kernel/uart.c:uartwrite](../../xv6-riscv/kernel/uart.c)、[kernel/proc.c:kexit、kwait](../../xv6-riscv/kernel/proc.c)）
+4. 实验另取程序刚装入的时刻，绘制进程和内存状态，并单独绘制一次时钟中断的过程。（代码：[kernel/proc.h:proc](../../xv6-riscv/kernel/proc.h)、[kernel/exec.c:kexec](../../xv6-riscv/kernel/exec.c)、[kernel/vm.c:walk](../../xv6-riscv/kernel/vm.c)、[kernel/trap.c:usertrap、clockintr](../../xv6-riscv/kernel/trap.c)、[kernel/swtch.S:swtch](../../xv6-riscv/kernel/swtch.S)、[kernel/trampoline.S:uservec、userret](../../xv6-riscv/kernel/trampoline.S)）
 
 ## 现场检查点
 
@@ -101,14 +99,12 @@ python3 ../labs/lab1/test_lab1.py
 
 ### 具体机理
 
-1. QEMU 把内核镜像装入内存，引导代码把 CPU 交给内核入口。
-2. 内核入口清理未初始化的数据，准备运行 C 函数所需的栈。
-3. 机器态设置内存访问权限，再让 CPU 进入监管态，也就是内核运行的权限级别。
-4. 内核生成学号信息，等待串口准备就绪，再逐字节发送到终端。
+以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-### 机理在代码中
-
-[entry.S](../../2024302111239-kernel/kernel/entry.S)准备初始执行环境和栈；[start.c](../../2024302111239-kernel/kernel/start.c)配置特权级、PMP 和返回目标；[main.c](../../2024302111239-kernel/kernel/main.c)生成学号输出；[printf.c](../../2024302111239-kernel/kernel/printf.c)把数字格式化成字符；[console.c](../../2024302111239-kernel/kernel/console.c)负责实际的 UART 字节发送。链接基址由课程预置的 [kernel.ld](../../2024302111239-kernel/kernel/kernel.ld)规定。
+1. QEMU 把内核镜像装入内存，引导代码把 CPU 交给内核入口。（代码：[Makefile:qemu](../../2024302111239-kernel/Makefile)、[kernel/kernel.ld:_entry](../../2024302111239-kernel/kernel/kernel.ld)、[kernel/entry.S:_entry](../../2024302111239-kernel/kernel/entry.S)）
+2. 内核入口清理未初始化的数据，准备运行 C 函数所需的栈。（代码：[kernel/entry.S:_entry、stack0_top](../../2024302111239-kernel/kernel/entry.S)、[kernel/course_sid.h:LAB1_STACK_KB](../../2024302111239-kernel/kernel/course_sid.h)）
+3. 机器态设置内存访问权限，再让 CPU 进入监管态，也就是内核运行的权限级别。（代码：[kernel/start.c:start](../../2024302111239-kernel/kernel/start.c)、[kernel/riscv.h:w_pmpcfg0、w_mstatus](../../2024302111239-kernel/kernel/riscv.h)）
+4. 内核生成学号信息，等待串口准备就绪，再逐字节发送到终端。（代码：[kernel/course_sid.h:COURSE_SID](../../2024302111239-kernel/kernel/course_sid.h)、[kernel/main.c:kernel_main](../../2024302111239-kernel/kernel/main.c)、[kernel/printf.c:kprintf](../../2024302111239-kernel/kernel/printf.c)、[kernel/console.c:consoleputc](../../2024302111239-kernel/kernel/console.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -116,19 +112,19 @@ python3 ../labs/lab1/test_lab1.py
 
 涉及文件：`Makefile`、`kernel/kernel.ld`、`kernel/entry.S`、`kernel/memlayout.h`。
 
-基本回答：QEMU virt 先运行 `0x1000` 的引导代码；`-bios none` 不加载外部固件，`-kernel` 指定的 ELF 从 `_entry` 进入。链接基址 `0x80000000` 是此机器的 RAM 起点，入口与后续代码、数据地址都必须落在 RAM 内。
+基本回答：QEMU 的引导 ROM 从 `0x1000` 开始执行，即使使用 `-bios none` 也会运行这段引导代码。链接脚本把内核放在 RAM 起点 `0x80000000`，加载位置与链接地址对应后，CPU 才能从这些地址取到代码和数据。
 
 ### 第二题：个人首行怎样从学号变成终端上的字？
 
 涉及文件：`kernel/course_sid.h`、`kernel/main.c`、`kernel/printf.c`、`kernel/console.c`、`kernel/memlayout.h`。
 
-基本回答：`course_sid.h` 给出学号与明文协议；`main.c` 计算学号模 97 并调用 `kprintf`，`printf.c` 把数值格式化为字符，`console.c` 经 UART 寄存器逐字节发到终端，末尾换行。
+基本回答：内核读取学号并计算除以 97 的余数，格式化函数将学号和余数转换成字符。串口准备好发送后，驱动逐字节写入 UART 寄存器，终端据此显示首行和换行。
 
 ### 第三题：初始栈在哪里，为什么进入 S 态前配置 PMP？
 
 涉及文件：`kernel/course_sid.h`、`kernel/entry.S`、`kernel/kernel.ld`、`kernel/start.c`、`kernel/riscv.h`。
 
-基本回答：`entry.S` 在 BSS 中按学号参数预留 4 KB 栈，把对齐的 `stack0_top` 装入 `sp`；`start.c` 设置 `mstatus.MPP=S`、`mepc=kernel_main` 和 PMP 读写执行权限，再用 `mret` 进入 S 态。缺少 PMP 授权时，S 态连内核首条指令都无法正常读取。
+基本回答：启动代码在 BSS 中按学号参数预留 4 KB 栈，并把对齐后的栈顶装入 `sp`。进入监管态前，PMP 授予物理地址范围读、写、执行权限，内核随后才能取指并访问 RAM 和 UART。
 
 ===== labs/lab2/lab2验收.md =====
 # Lab 2 验收
@@ -165,14 +161,12 @@ python3 ../labs/lab1/test_lab1.py
 
 ### 具体机理
 
-1. Shell 请求读取键盘时，CPU 记录返回位置并进入内核，跳板代码保存用户寄存器，切换到内核栈。
-2. 如果输入缓冲区为空，内核让 Shell 睡眠，CPU 可以运行其他进程。
-3. 按键到达后，串口产生中断，内核把字符放入环形缓冲区并唤醒 Shell。
-4. Shell 再次运行时，内核把字符交给 Shell，恢复用户现场。Shell 收齐命令后启动相应程序。
+以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-### 机理在代码中
-
-赠送的 [trampoline.S](../../2024302111239-kernel/kernel/trampoline.S)与 [proc.h](../../2024302111239-kernel/kernel/proc.h)共同规定寄存器保存区的布局；[trap.c](../../2024302111239-kernel/kernel/trap.c)区分系统调用、设备中断和异常；[syscall.c](../../2024302111239-kernel/kernel/syscall.c)取参数、检查用户地址并分发服务；[console.c](../../2024302111239-kernel/kernel/console.c)维护输入缓冲；[proc.c](../../2024302111239-kernel/kernel/proc.c)启动首个 Shell 并管理进程。
+1. Shell 请求读取键盘时，CPU 记录返回位置并进入内核，跳板代码保存用户寄存器，切换到内核栈。（代码：[user/sh.c:main](../../2024302111239-kernel/user/sh.c)、[user/usys.pl:entry](../../2024302111239-kernel/user/usys.pl)、[kernel/trampoline.S:uservec](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/syscall.c:sys_read](../../2024302111239-kernel/kernel/syscall.c)）
+2. 如果输入缓冲区为空，内核让 Shell 睡眠，CPU 可以运行其他进程。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_sleep、scheduler](../../2024302111239-kernel/kernel/proc.c)）
+3. 按键到达后，串口产生中断，内核把字符放入环形缓冲区并唤醒 Shell。（代码：[kernel/trap.c:devintr](../../2024302111239-kernel/kernel/trap.c)、[kernel/console.c:uartintr](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_wakeup](../../2024302111239-kernel/kernel/proc.c)）
+4. Shell 再次运行时，内核把字符交给 Shell，恢复用户现场。Shell 收齐命令后启动相应程序。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/syscall.c:sys_read](../../2024302111239-kernel/kernel/syscall.c)、[kernel/trap.c:usertrapret](../../2024302111239-kernel/kernel/trap.c)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[user/sh.c:main](../../2024302111239-kernel/user/sh.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -180,19 +174,19 @@ python3 ../labs/lab1/test_lab1.py
 
 涉及文件：`user/usys.pl`、`kernel/syscall.h`、`kernel/riscv.h`、`kernel/trampoline.S`、`kernel/proc.h`、`kernel/trap.c`、`kernel/syscall.c`。
 
-基本回答：用户桩把调用号放在 `a7`、参数放在 `a0`～`a2` 后执行 `ecall`；硬件记录 `sepc/scause/sstatus`，跳板保存寄存器并切到内核环境。`usertrap` 只在系统调用时把返回地址加 4，分发后由 `usertrapret` 和 `userret` 恢复现场，最后 `sret` 回到 U 态下一条指令。
+基本回答：用户桩先把调用号放进 `a7`、参数放入 `a0`～`a2`，随后执行 `ecall`。CPU 记录返回位置和陷入原因，跳板保存寄存器并切到内核栈。内核把返回地址加 4，按调用号处理请求并将结果写回 `a0`，再恢复现场，通过 `sret` 回到用户态。
 
 ### 第二题：个人输入缓冲区在哪里，改成 8 字节会出现什么？
 
 涉及文件：`kernel/course_sid.h`、`kernel/console.c`、`kernel/trap.c`、`kernel/proc.c`、`kernel/syscall.c`。
 
-基本回答：`course_sid.h` 规定当前容量 128 字节和字符流唤醒；UART 中断把字节写入 `console.c` 的环形缓冲并唤醒读者，`sys_read` 经 `consolegetc` 取走字符，空缓冲时进程睡眠。若容量改成 8，读者来不及消费时第 9 个字节会被丢弃，长命令或连续输入可能缺字。
+基本回答：`course_sid.h` 指定 128 字节的环形输入缓冲和逐字符唤醒方式。若容量改为 8 字节，在已有 8 字节尚未读走时，第 9 个字符会因缓冲已满而丢弃，连续输入就会缺字。
 
 ### 第三题：到哪里指出中断向量切换和系统调用分发？
 
 涉及文件：`kernel/trampoline.S`、`kernel/kernelvec.S`、`kernel/trap.c`、`kernel/syscall.c`、`kernel/syscall.h`、`user/usys.pl`。
 
-基本回答：`trap.c` 的 `trapinit/usertrap` 将 `stvec` 指向 `kernelvec`，`usertrapret` 在返回用户态前切到 `uservec`；`usertrap` 按 `scause` 区分系统调用与设备中断。`syscall.c` 的 `syscall()` 读取 `a7`，按 `syscall.h` 的编号分发并把结果写回 `a0`。
+基本回答：内核运行期间，`trap.c` 将陷入入口 `stvec` 指向 `kernelvec`，返回用户态前改为 `uservec`，使两种状态使用各自的现场保存路径。系统调用发生后，`syscall.c` 根据 `a7` 中的编号选择处理函数，再将结果写回 `a0`。
 
 ===== labs/lab3/lab3验收.md =====
 # Lab 3 验收
@@ -235,14 +229,12 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 
 ### 具体机理
 
-1. 内核先把物理内存按 4 KB 分页，用位图记录哪些页可用，分配顺序和额度由学号参数确定。
-2. 装入进程时，内核分配物理页并建立三级页表，登记虚拟地址到物理页的对应关系，同时设置读、写、执行权限。
-3. 程序访问内存时，CPU 按页表翻译地址并检查权限，非法访问会触发异常。
-4. 如果分配或映射中途失败，内核撤销本次新增映射，回收本次占用的页和中间页表，保留原有地址空间。
+以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-### 机理在代码中
-
-[kalloc.c](../../2024302111239-kernel/kernel/kalloc.c)管物理页与配额；[vm.c](../../2024302111239-kernel/kernel/vm.c)管页表遍历、映射、撤销、权限检查、受控拷贝和页表输出；[proc.c](../../2024302111239-kernel/kernel/proc.c)把独立地址空间接到进程的创建、程序替换和堆扩展上；[syscall.c](../../2024302111239-kernel/kernel/syscall.c)处理相应用户请求。
+1. 内核先把物理内存按 4 KB 分页，用位图记录哪些页可用，分配顺序和额度由学号参数确定。（代码：[kernel/kalloc.c:kinit、select_page、kalloc](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/course_sid.h:LAB3_ALLOC_ORDER、LAB3_MEMCAP_DELTA](../../2024302111239-kernel/kernel/course_sid.h)）
+2. 装入进程时，内核分配物理页并建立三级页表，登记虚拟地址到物理页的对应关系，同时设置读、写、执行权限。（代码：[kernel/proc.c:load_image](../../2024302111239-kernel/kernel/proc.c)、[kernel/vm.c:vmalloc、vmmap](../../2024302111239-kernel/kernel/vm.c)、[kernel/riscv.h:PTE_R、PTE_W、PTE_X、PTE_U](../../2024302111239-kernel/kernel/riscv.h)）
+3. 程序访问内存时，CPU 按页表翻译地址并检查权限，非法访问会触发异常。（代码：[kernel/riscv.h:MAKE_SATP、PTE_R、PTE_W、PTE_X、PTE_U](../../2024302111239-kernel/kernel/riscv.h)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)）
+4. 如果分配或映射中途失败，内核撤销本次新增映射，回收本次占用的页和中间页表，保留原有地址空间。（代码：[kernel/vm.c:vmmap、mapfinish、vmalloc](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/proc.c:load_image、proc_sbrk](../../2024302111239-kernel/kernel/proc.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -250,19 +242,19 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 
 涉及文件：`kernel/vm.c`、`kernel/riscv.h`。
 
-基本回答：三级页表和页表遍历缓存都未命中时，读取三级 PTE 需要三次物理访存，再访问目标指令或数据一次，共四次。TLB 缓存完整翻译，页表遍历缓存保留中间级结果，可减少后续访存。
+基本回答：Sv39 使用三级页表，TLB 缓存完整的地址翻译，页表遍历缓存保存中间结果。当两种缓存均未命中时，CPU 先读取三级页表项，再访问目标指令或数据，共需四次物理访存。后续访问命中缓存时，可以减少查表次数。
 
 ### 第二题：拆除映射为何先使 PTE 无效再释放物理页，反过来有何安全问题？
 
 涉及文件：`kernel/vm.c`、`kernel/kalloc.c`、`kernel/riscv.h`、`kernel/proc.c`。
 
-基本回答：`vmunmap` 先清 PTE、刷新本 hart 的 TLB，再通过 `kfree` 归还物理页；否则旧映射仍可访问已分给新所有者的页，造成越权读写。多核时还须让其他使用该地址空间的 hart 完成 TLB 失效。
+基本回答：撤销映射时，内核先清除页表项并刷新本核 TLB，再按引用数处理物理页。若先回收物理页，旧的地址翻译仍可指向已经分给其他进程的页面，造成越权读写。多核环境还须通知其他使用该地址空间的核心刷新 TLB。
 
 ### 第三题：`copyin` 与 `memcpy` 的本质区别，直接 `memcpy` 用户指针会怎样？
 
 涉及文件：`kernel/vm.c`、`kernel/vmcore.h`、`kernel/riscv.h`、`kernel/syscall.c`。
 
-基本回答：`copyin` 按进程页表逐页翻译用户虚拟地址，检查范围及 `U/R` 权限，无效地址返回 `-1`；`memcpy` 只把指针当作当前内核地址直接访问。直接传入用户地址可能碰到未映射页、误读内核映射或触发内核异常。
+基本回答：`copyin` 根据进程页表逐页翻译用户地址，检查地址范围和用户可读权限，再将数据复制到内核。`memcpy` 直接按当前内核地址访问，若用户地址未在内核页表中正确映射，直接使用会触发异常或读到错误位置。
 
 ===== labs/lab4/lab4验收.md =====
 # Lab 4 验收
@@ -299,14 +291,12 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 
 ### 具体机理
 
-1. 时钟中断打断用户程序，CPU 记录返回位置，跳板保存用户寄存器。
-2. 内核将当前进程设为可运行，保存内核切换现场，再进入调度器自己的栈。
-3. 调度器优先选择高优先级进程并恢复其现场，同优先级进程轮流运行。低优先级进程等待满 8 次时钟中断后临时升档，获得一次运行机会。
-4. 程序需要等待输入时，先检查输入条件，再取得进程锁并登记睡眠。输入到达后，唤醒方也通过进程锁修改状态，避免通知落在登记睡眠之前。
+以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-### 机理在代码中
-
-[proc.h](../../2024302111239-kernel/kernel/proc.h)定义进程状态、两种现场和 CPU 调度状态；赠送的 [swtch.S](../../2024302111239-kernel/kernel/swtch.S)搬运内核切换现场；[spinlock.c](../../2024302111239-kernel/kernel/spinlock.c)实现互斥与关中断嵌套；[proc.c](../../2024302111239-kernel/kernel/proc.c)维护状态转换、调度选择、睡眠唤醒和 8 tick 老化；[trap.c](../../2024302111239-kernel/kernel/trap.c)处理时钟抢占；[syscall.c](../../2024302111239-kernel/kernel/syscall.c)提供休眠、统计、计时和优先级设置接口。
+1. 时钟中断打断用户程序，CPU 记录返回位置，跳板保存用户寄存器。（代码：[kernel/trap.c:devintr、usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/trampoline.S:uservec](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/proc.h:trapframe](../../2024302111239-kernel/kernel/proc.h)）
+2. 内核将当前进程设为可运行，保存内核切换现场，再进入调度器自己的栈。（代码：[kernel/proc.c:proc_yield、sched](../../2024302111239-kernel/kernel/proc.c)、[kernel/swtch.S:swtch](../../2024302111239-kernel/kernel/swtch.S)、[kernel/proc.h:context、cpu](../../2024302111239-kernel/kernel/proc.h)）
+3. 调度器优先选择高优先级进程并恢复其现场，同优先级进程轮流运行。低优先级进程等待满 8 次时钟中断后临时升档，获得一次运行机会。（代码：[kernel/proc.c:proc_age_runnable、pick_runnable、scheduler](../../2024302111239-kernel/kernel/proc.c)、[kernel/trap.c:devintr](../../2024302111239-kernel/kernel/trap.c)、[kernel/course_sid.h:LAB4_POLICY_ID](../../2024302111239-kernel/kernel/course_sid.h)）
+4. 程序需要等待输入时，先检查输入条件，再取得进程锁并登记睡眠。输入到达后，唤醒方也通过进程锁修改状态，避免通知落在登记睡眠之前。（代码：[kernel/console.c:consolegetc、uartintr](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_sleep、proc_wakeup](../../2024302111239-kernel/kernel/proc.c)、[kernel/spinlock.c:acquire、release](../../2024302111239-kernel/kernel/spinlock.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -314,19 +304,19 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 
 涉及文件：`kernel/swtch.S`、`kernel/proc.h`、`kernel/proc.c`、`kernel/trampoline.S`。
 
-基本回答：`swtch` 是普通函数调用，按 ABI 只需保存 `ra`、`sp`、`s0`～`s11`；`ra` 已记录调用后的继续位置，换入时恢复它并执行 `ret` 就回到该位置。用户态的完整现场由跳板保存进 trapframe；若在 `swtch` 再存 31 个寄存器，会重复工作并增加每次切换的访存。
+基本回答：`swtch` 按函数调用约定保存 `s0`～`s11`、栈指针 `sp` 和返回地址 `ra`。恢复 `ra` 后执行 `ret`，CPU 就从上次调用后的地址继续运行。其余调用者保存寄存器由调用方按约定处理，用户态的完整现场另由跳板保存在 trapframe 中。
 
 ### 第二题：从 A 的用户态切到 B 的用户态，依次经过哪些栈？
 
 涉及文件：`kernel/trampoline.S`、`kernel/trap.c`、`kernel/proc.c`、`kernel/proc.h`、`kernel/swtch.S`。
 
-基本回答：A 先用用户栈，陷入后跳板换到 A 的内核栈；`sched` 经 `swtch` 转到 CPU 的调度器栈。调度器再经 `swtch` 进入 B 的内核栈，最后由 `userret/sret` 恢复 B 的用户栈；调度器栈独立于 A，A 退出并被回收时仍能安全运行。
+基本回答：A 先使用用户栈，陷入后转到 A 的内核栈，再经 `swtch` 进入 CPU 独立的调度器栈。调度器选择 B 后切到 B 的内核栈，最后返回 B 的用户栈。调度器有自己的栈，因此 A 退出后其内核栈仍可回收。
 
 ### 第三题：先释放条件锁、后获取进程锁会怎样丢失唤醒？
 
 涉及文件：`kernel/proc.c`、`kernel/console.c`、`kernel/trap.c`、`kernel/spinlock.c`、`kernel/spinlock.h`。
 
-基本回答：A 检查输入为空后若先释放输入锁，B 可写入字符并发出唤醒，此时 A 尚未标为 `SLEEPING`；A 随后睡下，通知已经过去。当前 `proc_sleep` 先取得 A 的 `p->lock` 再释放条件锁，`proc_wakeup` 持同一进程锁改状态，因此唤醒者能看到 A 已登记的睡眠状态。
+基本回答：A 在输入锁下发现缓冲为空，若先释放输入锁，B 就能在 A 登记睡眠前写入并发出唤醒。A 随后睡下时，这次通知已经过去。当前 `proc_sleep` 先取得 A 的进程锁再释放输入锁，唤醒方也须取得同一把进程锁，因此唤醒能看到 A 的睡眠状态。
 
 ===== labs/lab5/lab5验收.md =====
 # Lab 5 验收
@@ -371,14 +361,12 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 
 ### 具体机理
 
-1. 创建子进程时，内核先建立共享页表映射，再把父子可写页设为只读并标记写时复制，同时增加物理页引用数。
-2. 进程写共享页触发缺页后，内核检查地址与权限。多份引用时复制物理页，单份引用时原地恢复写权限，随后刷新地址翻译缓存。
-3. 内核向用户缓冲写数据时先处理写时复制页。进程退出或解除映射时递减引用数，归零后才回收物理页。
-4. 执行新程序时，内核先提取参数，再把字符串和对齐的指针数组写入新用户栈，全部完成后切换地址空间并传入参数数量。
+以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-### 机理在代码中
-
-[kalloc.c](../../2024302111239-kernel/kernel/kalloc.c)维护引用数与统计，[vm.c](../../2024302111239-kernel/kernel/vm.c)建立共享映射、处理写缺页和受控拷贝，[trap.c](../../2024302111239-kernel/kernel/trap.c)区分写缺页与非法访问。[syscall.c](../../2024302111239-kernel/kernel/syscall.c)提取用户参数，[proc.c](../../2024302111239-kernel/kernel/proc.c)装配参数栈，设置参数数量和数组地址。
+1. 创建子进程时，内核先建立共享页表映射，再把父子可写页设为只读并标记写时复制，同时增加物理页引用数。（代码：[kernel/proc.c:proc_fork](../../2024302111239-kernel/kernel/proc.c)、[kernel/vm.c:vmclone](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kref_inc](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/vmcore.h:PTE_COW](../../2024302111239-kernel/kernel/vmcore.h)）
+2. 进程写共享页触发缺页后，内核检查地址与权限。多份引用时复制物理页，单份引用时原地恢复写权限，随后刷新地址翻译缓存。（代码：[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/vm.c:cow_alloc](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kref_get、kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/riscv.h:sfence_vma](../../2024302111239-kernel/kernel/riscv.h)）
+3. 内核向用户缓冲写数据时先处理写时复制页。进程退出或解除映射时递减引用数，归零后才回收物理页。（代码：[kernel/syscall.c:sys_read、sys_wait](../../2024302111239-kernel/kernel/syscall.c)、[kernel/vm.c:vmcheck、copyout、vmunmap](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/proc.c:freeproc](../../2024302111239-kernel/kernel/proc.c)）
+4. 执行新程序时，内核先提取参数，再把字符串和对齐的指针数组写入新用户栈，全部完成后切换地址空间并传入参数数量。（代码：[kernel/syscall.c:sys_exec](../../2024302111239-kernel/kernel/syscall.c)、[kernel/proc.c:build_user_stack、proc_exec](../../2024302111239-kernel/kernel/proc.c)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -386,16 +374,16 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 
 涉及文件：`kernel/trap.c`、`kernel/vm.c`、`kernel/vmcore.h`、`kernel/kalloc.c`、`kernel/proc.c`。
 
-基本回答：先检查地址范围和页表项的有效位、用户位，再检查 COW 标记。原本只读的代码页没有 COW 标记，未映射页也无法通过检查。合法共享页在引用数大于 1 时复制，降到 1 后原地恢复写权限，更新页表后刷新 TLB。
+基本回答：内核先核对故障地址范围，以及页表项的有效位 V、用户位 U、可读位 R 和 COW 标记。只读代码页缺少 COW 标记，未映射地址没有有效项，二者的写入会被判为非法。合法共享页的引用数大于 1 时先复制，等于 1 时原地恢复写权限，更新页表后刷新 TLB。
 
 ### 第二题：为什么要将 trampoline 和 trapframe 排除在 COW 之外？
 
 涉及文件：`kernel/trampoline.S`、`kernel/proc.c`、`kernel/proc.h`、`kernel/vm.c`、`kernel/memlayout.h`。
 
-基本回答：跳板是各地址空间同址共享的只读指令页，trapframe 则是每个进程独立的内核可写现场。若 trapframe 被错误设为只读，用户陷入后第一条保存寄存器的 `sd ra, 40(a0)` 就会再次触发写缺页。若父子共用可写 trapframe，双方保存的用户现场会互相覆盖。
+基本回答：`trampoline` 是各地址空间同址共享的只读跳板，`trapframe` 保存每个进程独立的用户寄存器。用户陷入后，跳板首先执行 `sd ra, 40(a0)` 保存现场，若 trapframe 被设为只读，这条指令会在切换到内核陷阱入口前再次触发写缺页，造成重复陷入。父子若共用可写 trapframe，保存现场时就会互相覆盖。
 
 ### 第三题：双核并发时，为什么物理页引用计数需要锁保护？
 
 涉及文件：`kernel/kalloc.c`、`kernel/spinlock.c`、`kernel/spinlock.h`、`kernel/vm.c`。
 
-基本回答：两个核心同时读取引用数 2 并各自减 1，再依次写回 1，已经无人使用的页便无法回收。引用增加与释放交错时，计数错误还会让仍被使用的页提前回到空闲池。当前分配器用同一把锁保护引用数与空闲位图，本轮运行和验证范围为单核。
+基本回答：引用数为 1 时，核心 A 先读取 1 准备为新映射增加引用，核心 B 同时读取 1 并减到 0。若 B 先把页回收到空闲池，A 的新映射仍指向该页，就会发生释放后使用。`kmem.lock` 保护引用数与空闲位图，多核还需保护映射建立和引用交接，本项目目前只验证单核。

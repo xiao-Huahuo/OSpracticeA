@@ -20,14 +20,12 @@ python3 ../labs/lab1/test_lab1.py
 
 ### 具体机理
 
-1. QEMU 把内核镜像装入内存，引导代码把 CPU 交给内核入口。
-2. 内核入口清理未初始化的数据，准备运行 C 函数所需的栈。
-3. 机器态设置内存访问权限，再让 CPU 进入监管态，也就是内核运行的权限级别。
-4. 内核生成学号信息，等待串口准备就绪，再逐字节发送到终端。
+以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-### 机理在代码中
-
-[entry.S](../../2024302111239-kernel/kernel/entry.S)准备初始执行环境和栈；[start.c](../../2024302111239-kernel/kernel/start.c)配置特权级、PMP 和返回目标；[main.c](../../2024302111239-kernel/kernel/main.c)生成学号输出；[printf.c](../../2024302111239-kernel/kernel/printf.c)把数字格式化成字符；[console.c](../../2024302111239-kernel/kernel/console.c)负责实际的 UART 字节发送。链接基址由课程预置的 [kernel.ld](../../2024302111239-kernel/kernel/kernel.ld)规定。
+1. QEMU 把内核镜像装入内存，引导代码把 CPU 交给内核入口。（代码：[Makefile:qemu](../../2024302111239-kernel/Makefile)、[kernel/kernel.ld:_entry](../../2024302111239-kernel/kernel/kernel.ld)、[kernel/entry.S:_entry](../../2024302111239-kernel/kernel/entry.S)）
+2. 内核入口清理未初始化的数据，准备运行 C 函数所需的栈。（代码：[kernel/entry.S:_entry、stack0_top](../../2024302111239-kernel/kernel/entry.S)、[kernel/course_sid.h:LAB1_STACK_KB](../../2024302111239-kernel/kernel/course_sid.h)）
+3. 机器态设置内存访问权限，再让 CPU 进入监管态，也就是内核运行的权限级别。（代码：[kernel/start.c:start](../../2024302111239-kernel/kernel/start.c)、[kernel/riscv.h:w_pmpcfg0、w_mstatus](../../2024302111239-kernel/kernel/riscv.h)）
+4. 内核生成学号信息，等待串口准备就绪，再逐字节发送到终端。（代码：[kernel/course_sid.h:COURSE_SID](../../2024302111239-kernel/kernel/course_sid.h)、[kernel/main.c:kernel_main](../../2024302111239-kernel/kernel/main.c)、[kernel/printf.c:kprintf](../../2024302111239-kernel/kernel/printf.c)、[kernel/console.c:consoleputc](../../2024302111239-kernel/kernel/console.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -35,16 +33,16 @@ python3 ../labs/lab1/test_lab1.py
 
 涉及文件：`Makefile`、`kernel/kernel.ld`、`kernel/entry.S`、`kernel/memlayout.h`。
 
-基本回答：QEMU virt 先运行 `0x1000` 的引导代码；`-bios none` 不加载外部固件，`-kernel` 指定的 ELF 从 `_entry` 进入。链接基址 `0x80000000` 是此机器的 RAM 起点，入口与后续代码、数据地址都必须落在 RAM 内。
+基本回答：QEMU 的引导 ROM 从 `0x1000` 开始执行，即使使用 `-bios none` 也会运行这段引导代码。链接脚本把内核放在 RAM 起点 `0x80000000`，加载位置与链接地址对应后，CPU 才能从这些地址取到代码和数据。
 
 ### 第二题：个人首行怎样从学号变成终端上的字？
 
 涉及文件：`kernel/course_sid.h`、`kernel/main.c`、`kernel/printf.c`、`kernel/console.c`、`kernel/memlayout.h`。
 
-基本回答：`course_sid.h` 给出学号与明文协议；`main.c` 计算学号模 97 并调用 `kprintf`，`printf.c` 把数值格式化为字符，`console.c` 经 UART 寄存器逐字节发到终端，末尾换行。
+基本回答：内核读取学号并计算除以 97 的余数，格式化函数将学号和余数转换成字符。串口准备好发送后，驱动逐字节写入 UART 寄存器，终端据此显示首行和换行。
 
 ### 第三题：初始栈在哪里，为什么进入 S 态前配置 PMP？
 
 涉及文件：`kernel/course_sid.h`、`kernel/entry.S`、`kernel/kernel.ld`、`kernel/start.c`、`kernel/riscv.h`。
 
-基本回答：`entry.S` 在 BSS 中按学号参数预留 4 KB 栈，把对齐的 `stack0_top` 装入 `sp`；`start.c` 设置 `mstatus.MPP=S`、`mepc=kernel_main` 和 PMP 读写执行权限，再用 `mret` 进入 S 态。缺少 PMP 授权时，S 态连内核首条指令都无法正常读取。
+基本回答：启动代码在 BSS 中按学号参数预留 4 KB 栈，并把对齐后的栈顶装入 `sp`。进入监管态前，PMP 授予物理地址范围读、写、执行权限，内核随后才能取指并访问 RAM 和 UART。
