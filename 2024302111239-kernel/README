@@ -6,6 +6,7 @@
 验收操作见 ../labs/lab2/lab2验收.md。
 Lab 3 设计与操作见 ../labs/lab3/lab3设计文档.md 和 ../labs/lab3/lab3验收.md。
 Lab 4 调度设计与操作见 ../labs/lab4/lab4设计文档.md 和 ../labs/lab4/lab4验收.md。
+Lab 5 写时复制与参数栈见 ../labs/lab5/lab5设计文档.md 和 ../labs/lab5/lab5验收.md。
 课程预置的 kernel.ld、memlayout.h、course_sid.h 保持原样；riscv.h 与
 trampoline.S 使用 Lab 3 v2 增量包的官方修复覆盖件。Makefile 在原有构建入口上
 接入 Lab 2 用户程序内嵌规则。
@@ -58,7 +59,7 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 │   ├── user.h                # 用户态接口声明，课程赠送件
 │   ├── usys.pl               # 系统调用桩生成脚本，课程赠送件
 │   ├── ulib.c                # 用户态基础库，课程赠送件
-│   ├── common.c              # Shell 退格编辑钩子，个人扩展
+│   ├── common.c              # Shell 退格与行结束处理，个人扩展
 │   ├── common.h              # Lab 4 课程测试公共接口，赠送件
 │   ├── lab4_common.c         # Lab 4 课程测试辅助实现，赠送件改名避让 Shell 钩子
 │   ├── bench.c               # Lab 4 fork/wait 与并发测试，赠送件
@@ -68,6 +69,7 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
 │   ├── zerocopy.c            # Lab 5 fork 后立即 exec 测试，赠送件
 │   ├── cowpair.c             # Lab 5 配对写时复制测试，赠送件
 │   ├── echo.c                # Lab 5 参数栈检查程序，赠送件
+│   ├── cowtest.c             # Lab 5 综合边界与回归测试，个人实现
 │   ├── printf.c              # 用户态格式化输出，课程赠送件
 │   ├── user.ld               # 地址 0 的用户程序链接规则，课程赠送件
 │   ├── sh.c                  # 支持参数分词的 Lab 5 Shell，课程赠送件
@@ -94,7 +96,7 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
     ├── param.h               # Lab 2 常量约定，课程赠送件
     ├── trampoline.S          # 用户陷入与返回汇编，课程赠送件
     ├── defs.h                # 启动、控制台与陷入函数声明
-    ├── vmcore.h              # 页分配、Sv39、受控拷贝与 dump 接口
+    ├── vmcore.h              # 页分配、Sv39、COW、受控拷贝与 dump 接口
     ├── proc.h                # 进程状态与 trapframe 布局
     ├── spinlock.h            # 自旋锁与中断嵌套接口
     ├── spinlock.c            # 自旋锁、所有者和中断嵌套实现
@@ -103,10 +105,10 @@ commit 历史虽不作统一打分，但在现场验收进行代码溯源和设�
     ├── console.c             # UART 发送、接收与输入环形缓冲
     ├── printf.c              # 最小格式化输出，Lab 1 实现
     ├── main.c                # Banner、自检与 Lab 2 子系统初始化
-    ├── kalloc.c              # 位图分配、学号顺序、物理配额与空闲计数
-    ├── memtest.c             # 条件编译的真实耗尽与事务回滚自测
-    ├── vm.c                  # Sv39 映射事务、解映射、受控拷贝与页表输出
-    ├── proc.c                # 进程生命周期、每进程锁、调度与 ID 9 老化
+    ├── kalloc.c              # 位图分配、物理页引用数、共享页与复制计数
+    ├── memtest.c             # 条件编译的真实耗尽、COW 与事务回滚自测
+    ├── vm.c                  # Sv39 映射、COW 分离、受控拷贝与页表输出
+    ├── proc.c                # 进程生命周期、调度、COW 计数与参数栈
     ├── swtch.S               # Lab 4 赠送的 14 寄存器上下文切换
     ├── trap.c                # 用户陷入和内核中断分发
     ├── kernelvec.S           # 内核中断寄存器保存与恢复
@@ -121,9 +123,9 @@ Lab 1 的启动输出与 Lab 2 的串口、陷入和 Shell 交互保持通过。
 
 Lab 4 V3 说明书与 v2 包已归档，课程系统调用号、用户桩和三个用户测试已合入；个人 `user/common.c` 继续服务 Shell 退格，课程测试的同名辅助实现以 `user/lab4_common.c` 独立链接。当前调度器使用每进程锁和独立 `struct cpu`，用户态时钟中断可以抢占；输入与时钟等待在条件锁和进程锁之间原子交接。学号策略 ID 9 使用两级优先级，低档进程等待 8 tick 后临时提升。
 
-Lab 5 V3 说明书与 v2 包已归档，赠送的参数分词 Shell、`pmc` 声明和三个测试已接入；写时复制、引用计数和参数栈正在实现。
+Lab 5 已实现物理页引用计数、写时复制、参数栈与 `pmc` 观测。`fork` 先共享用户页，可写页在首次写入时分离，最后一份引用释放后才回收物理页。`exec` 在新空间装配对齐的参数数组后提交，旧的零参数调用继续受支持。
 
-fork 深拷贝用户页并跳过 guard 空洞，exec 全部成功后才替换旧空间，sbrk 即时分配与回收堆页。首个 sh 装配后自动 dump，Control+P 可在进程上下文重放当前页表与空闲页计数。内嵌用户程序包括 sh、hi、spin、badecall、bufstorm、inputcheck、badptr、badaccess、memcap、vmcheck 和 bgspin。
+`fork` 跳过 guard 空洞并保留只读代码权限，`sbrk` 即时分配与回收堆页。首个 sh 装配后自动 dump，Control+P 可在进程上下文重放当前页表与空闲页计数。赠送的 `zerocopy`、`cowpair`、`echo` 和个人 `cowtest` 已进入内嵌用户程序表。
 
 本轮仍为课程单 hart 内核，时钟使用 CSR，用户程序来自内存内嵌表。课程内核链接脚本缺少 etext，内核 RAM 按阶段约束统一 RWX；用户代码页已经保持只读。CLINT MMIO 与 KSTACK 高地址栈映射的取舍见 Lab 3 设计文档。
 
@@ -143,6 +145,7 @@ fork 深拷贝用户页并跳过 guard 空洞，exec 全部成功后才替换旧
 - 用户代码和只读数据为 RX，数据、栈和堆为 RW，guard 保持无映射。
 - Lab 3 映射与解除映射接口在 `kernel/vmcore.h`，SYS_sbrk 沿用调用号 12。
 - Lab 4 的 `pause`、`schedstat`、`time_rdtime`、`setickets` 使用赠送调用号；`setickets(1)` 选择低档，其他正数选择高档。
+- Lab 5 的 `pmc(0)` 返回累计 COW 物理复制数，`pmc(1)` 返回当前共享物理页数；`kill` 可唤醒等待中的目标进程。
 - 页表输出沿用课程 ABI 前缀与四位 perm，LEAF 补充真实硬件 A/D 观测。
 
 本机运行方法
@@ -179,10 +182,11 @@ python3 ../labs/lab1/test_lab1.py
 python3 ../labs/lab2/test_lab2.py
 python3 ../labs/lab3/test_lab3.py
 python3 ../labs/lab4/test_lab4.py
+python3 ../labs/lab5/test_lab5.py
 python3 ../labs/lab3/test_lab3.py --uart
 ```
 
-Lab 1 在 lab1-submit 的课程验收结果为 3/3。当前代码已通过 Lab 1～3 回归；Lab 4 官方 `bench`、ID 9 两段观测和旧页表重放连续三轮通过。课程串口脚本的临时哑盘及 boot TIMEOUT 提示按官方 Lab 2 验收参考处理，--uart 自动准备并清理本次资源。
+Lab 1 在 lab1-submit 的课程验收结果为 3/3。当前代码已通过 Lab 1～4 回归、Lab 5 课程与综合测试。Lab 2 测试把已处理的 COW 写缺页纳入正常陷入，并检查用户异常未被遗漏。课程串口脚本的临时哑盘及 boot TIMEOUT 提示按官方 Lab 2 验收参考处理，--uart 自动准备并清理本次资源。
 
 真实页耗尽和 exec 失败回滚另有条件编译的启动自测，切换构建模式前先清理：
 
@@ -193,4 +197,4 @@ python3 ../labs/lab3/test_lab3.py --selftest
 make clean
 ```
 
-正式构建保持 LAB3_SELFTEST 关闭。v2 的 riscv.h 重复包含与跳板 AX/4 KB 对齐均已核对；各项实测数值、图纸和现场问答见 Lab 3 文档。Lab 1～4 按当前内核分别验收；课程链接脚本的内核 RWX 加载段提示保留，具体约束与验证见设计文档。
+正式构建保持 LAB3_SELFTEST 关闭。条件编译自测包括三路 COW 共享和真实耗尽后的回滚检查。Lab 1～5 按当前内核分别验收；课程链接脚本的内核 RWX 加载段提示保留，具体约束与验证见设计文档。

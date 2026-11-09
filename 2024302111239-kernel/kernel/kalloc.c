@@ -1,30 +1,34 @@
-/* 物理页分配器：用位图记录每个 4 KB 页是否空闲，按学号指定顺序分配，并保留末尾配额。
- * 仅启动/进程上下文取还页，中断处理不分配；屏蔽中断只保护位图和计数，页内容填充放在其外。 */
+/* 物理页分配器：位图记录空闲页，引用计数记录每页的持有数，二者由同一把锁维护。
+ * 共享页只在最后一次释放后回收；清零与毒化均在锁外完成，空闲位发布前其他调用无法取走该页。 */
 #include "types.h"
 #include "riscv.h"
 #include "memlayout.h"
 #include "course_sid.h"
 #include "defs.h"
 #include "vmcore.h"
+#include "spinlock.h"
 
 /* 每个 uint64 管理 64 页，位为 1 表示空闲；RAM_PAGES 由实际 RAM 区间与页大小计算。
  * FREE_POISON 是释放后填充的诊断字节，便于观察悬挂指针；重新分配仍清零，隔离前一个使用者的数据。 */
 #define RAM_PAGES ((PHYSTOP - KERNBASE) / PGSIZE)
 #define WORD_BITS 64
-#define FREE_POISON 0xa5
-static uint64 available[(RAM_PAGES + WORD_BITS - 1) / WORD_BITS];
-/* first_page 是首个可分配物理页，page_count 是扣除末尾配额后的总页数，free_count 是当前空闲数。
- * hint 记录最低候选位图字，释放低地址页时回退，使升序策略始终能重新找到最低空闲页。 */
-static uint64 first_page, page_count, free_count, hint;
+#define FREE_POISON 0x5a
+/* 计数按物理地址相对 KERNBASE 的页号索引，位图仍按 first_page 起算。
+ * shared 是引用数大于 1 的页数，copies 是完成的 COW 物理复制次数，均与引用数在同一锁下更新。 */
+static struct {
+  struct spinlock lock;
+  uint64 available[(RAM_PAGES + WORD_BITS - 1) / WORD_BITS];
+  uint16 refcnt[RAM_PAGES];
+  uint64 free_count, hint, shared, copies;
+} kmem;
+static uint64 first_page, page_count;
 
 /* 非法释放表示内核所有权或地址不变量已经破坏，因此打印诊断并停驻，阻止继续损坏分配器。
  * 普通资源耗尽通过 kalloc 返回 0 处理，与这里的非法页、重复释放分属不同错误。 */
 static void
 invalid_free(void)
 {
-  kprintf("lab3: invalid physical page release\n");
-  for (;;)
-    asm volatile("wfi");
+  panic("kfree: invalid physical page");
 }
 
 /* 将内核末尾向上按页对齐，托管到 PHYSTOP 之前，并从末尾扣除 LAB3_MEMCAP_DELTA 页。
@@ -32,19 +36,24 @@ invalid_free(void)
 void
 kinit(uint64 start)
 {
+  initlock(&kmem.lock, "kmem");
   first_page = PGROUNDUP(start);
   page_count = (PHYSTOP - first_page) / PGSIZE - LAB3_MEMCAP_DELTA;
-  free_count = page_count;
-  hint = 0;
+  kmem.free_count = page_count;
+  kmem.hint = 0;
+  /* 初始页直接放入位图，引用数维持零；运行期 kfree 因此可严格拒绝未分配或重复释放的页。 */
   for (uint64 i = 0; i < page_count; i++)
-    available[i / WORD_BITS] |= 1UL << (i % WORD_BITS);
+    kmem.available[i / WORD_BITS] |= 1UL << (i % WORD_BITS);
 }
 
 /* 返回当前空闲页数供压力测试和 Control+P 观测；取页减一、还页加一，是检查回滚泄漏的依据。 */
 uint64
 kfreecount(void)
 {
-  return free_count;
+  acquire(&kmem.lock);
+  uint64 count = kmem.free_count;
+  release(&kmem.lock);
+  return count;
 }
 
 /* 返回本次启动固定的托管总页数，已扣除内核区和学号保留页；它与随分配变化的空闲数不同。 */
@@ -54,38 +63,51 @@ kpagecount(void)
   return page_count;
 }
 
-/* 归还一个独占物理页：先检查托管范围、页对齐与位图占用状态，再填充诊断字节并发布空闲位。
- * 调用方须先撤销仍可访问该页的映射；分配器只管理物理页状态，无法替调用方清除陈旧 PTE。 */
+/* 校验页属于托管范围并返回相对 first_page 的编号；引用数组下标另按 KERNBASE 计算。
+ * 越界或未对齐属于内核所有权错误，禁止把这些地址放入位图。 */
+static uint64
+managed_index(uint64 pa)
+{
+  if (pa < first_page || (pa - first_page) / PGSIZE >= page_count ||
+      (pa & (PGSIZE - 1)))
+    invalid_free();
+  return (pa - first_page) / PGSIZE;
+}
+
+/* 释放一份物理页引用：仍有持有者时只递减计数；归零后先毒化，最后才发布空闲位。
+ * 归零到发布之间该页仍不在空闲池，页内容填充可安全留在锁外，减少关中断时间。 */
 void
 kfree(void *page)
 {
   uint64 pa = (uint64)page;
-  uint64 index, mask;
-  int enabled = intr_get();
+  uint64 index = managed_index(pa);
+  uint64 refindex = (pa - KERNBASE) / PGSIZE;
+  uint64 mask = 1UL << (index % WORD_BITS);
 
-  /* 物理地址必须对应一个完整托管页，页号通过减去 first_page 再除以页大小得到。
-   * 空闲位已为 1 表示该页此前已经归还，再次释放会把同一资源交给多个使用者，因此立即停驻。 */
-  if (pa < first_page || (pa - first_page) / PGSIZE >= page_count ||
-      (pa & (PGSIZE - 1)))
-    invalid_free();
-  index = (pa - first_page) / PGSIZE;
-  mask = 1UL << (index % WORD_BITS);
-  if (available[index / WORD_BITS] & mask)
-    invalid_free();
+  /* 引用数与空闲位在同一锁下核对；从 2 降至 1 时同步减少共享页计数。
+   * 仍有引用时禁止写入毒化字节，否则会破坏其他进程仍在使用的页面。 */
+  acquire(&kmem.lock);
+  if (kmem.refcnt[refindex] == 0)
+    panic("kfree: refcnt underflow");
+  if (kmem.available[index / WORD_BITS] & mask)
+    panic("kfree: bitmap/reference mismatch");
+  if (kmem.refcnt[refindex] == 2)
+    kmem.shared--;
+  if (--kmem.refcnt[refindex]) {
+    release(&kmem.lock);
+    return;
+  }
+  release(&kmem.lock);
 
-  /* 先写入 poison，再设置空闲位，保证下一次分配得到的页面已经完成上一轮释放处理。
-   * 单 hart 中断不取还页，故长的逐字节填充可放在位图更新的短临界区之外。 */
   for (uint64 i = 0; i < PGSIZE; i++)
     ((uchar *)page)[i] = FREE_POISON;
-  /* 发布空闲位和增加计数必须作为一组更新；若归还更低地址页，就同步回退 hint。
-   * 只恢复进入函数时已开启的中断，保持启动及已有临界区的调用状态。 */
-  intr_off();
-  available[index / WORD_BITS] |= mask;
-  if (index / WORD_BITS < hint)
-    hint = index / WORD_BITS;
-  free_count++;
-  if (enabled)
-    intr_on();
+  /* 毒化完成后才重新开放分配；空闲数与最低候选位置在相同临界区内一起更新。 */
+  acquire(&kmem.lock);
+  kmem.available[index / WORD_BITS] |= mask;
+  if (index / WORD_BITS < kmem.hint)
+    kmem.hint = index / WORD_BITS;
+  kmem.free_count++;
+  release(&kmem.lock);
 }
 
 /* 按课程参数选择页号：0 选最低空闲位，1 从最高页倒查，其余分支选当前空闲集合的中间项。
@@ -96,22 +118,22 @@ select_page(void)
 /* 当前学号走升序分支：跳过整字为 0 的位图字，再找该字中最低的 1 位。
  * 完整页号等于“字下标×64+位下标”，由 kalloc 换算回物理地址。 */
 #if LAB3_ALLOC_ORDER == 0
-  while (available[hint] == 0)
-    hint++;
+  while (kmem.available[kmem.hint] == 0)
+    kmem.hint++;
   uint64 bit = 0;
-  while (!(available[hint] & (1UL << bit)))
+  while (!(kmem.available[kmem.hint] & (1UL << bit)))
     bit++;
-  return hint * WORD_BITS + bit;
+  return kmem.hint * WORD_BITS + bit;
 #elif LAB3_ALLOC_ORDER == 1
   uint64 index = page_count;
   while (index--)
-    if (available[index / WORD_BITS] & (1UL << (index % WORD_BITS)))
+    if (kmem.available[index / WORD_BITS] & (1UL << (index % WORD_BITS)))
       return index;
   return 0;
 #else
-  uint64 rank = (free_count - 1) / 2;
+  uint64 rank = (kmem.free_count - 1) / 2;
   for (uint64 index = 0; index < page_count; index++)
-    if (available[index / WORD_BITS] & (1UL << (index % WORD_BITS))) {
+    if (kmem.available[index / WORD_BITS] & (1UL << (index % WORD_BITS))) {
       if (rank-- == 0)
         return index;
     }
@@ -119,30 +141,107 @@ select_page(void)
 #endif
 }
 
-/* 分配一页并把所有字节清零，成功后所有权交给调用方；耗尽返回 0，由上层决定回滚或返回错误。
- * 先将位图位清零并减少计数，再恢复中断后清零页面，避免同时把同一页分给两个调用。 */
+/* 分配一页并清零，成功时引用数为 1；耗尽返回 0，由调用方处理回滚。
+ * 位图和引用数先在锁下发布为占用状态，再于锁外清零，其他调用无法取得这一页。 */
 void *
 kalloc(void)
 {
-  int enabled = intr_get();
   uint64 index;
   uchar *page;
 
-  intr_off();
-  if (free_count == 0) {
-    if (enabled)
-      intr_on();
+  acquire(&kmem.lock);
+  if (kmem.free_count == 0) {
+    release(&kmem.lock);
     return 0;
   }
-  /* 位图位从 1 改为 0 表示从空闲池取走；配额与计数都在这一统一入口生效。
-   * 退出短临界区后，根据 first_page+页号×PGSIZE 得到实际页地址，再清零后交付。 */
+  /* 引用计数按 RAM 起点索引，空闲位按可分配区起点索引，二者通过实际物理地址关联。 */
   index = select_page();
-  available[index / WORD_BITS] &= ~(1UL << (index % WORD_BITS));
-  free_count--;
-  if (enabled)
-    intr_on();
+  kmem.available[index / WORD_BITS] &= ~(1UL << (index % WORD_BITS));
+  kmem.free_count--;
   page = (uchar *)(first_page + index * PGSIZE);
+  kmem.refcnt[((uint64)page - KERNBASE) / PGSIZE] = 1;
+  release(&kmem.lock);
   for (uint64 i = 0; i < PGSIZE; i++)
     page[i] = 0;
   return page;
+}
+
+/* 新的页表映射成功后增加一份引用；从 1 到 2 的转换使该物理页进入共享页统计。
+ * 引用数组只接受已分配页，计数溢出或对空闲页增引用都表示调用者破坏所有权约定。 */
+void
+kref_inc(uint64 pa)
+{
+  managed_index(pa);
+  uint64 index = (pa - KERNBASE) / PGSIZE;
+  acquire(&kmem.lock);
+  if (kmem.refcnt[index] == 0 || kmem.refcnt[index] == (uint16)~0U)
+    panic("kref: invalid increment");
+  if (kmem.refcnt[index]++ == 1)
+    kmem.shared++;
+  release(&kmem.lock);
+}
+
+/* 在同一把锁下读取引用数和两项观测值；聚合计数随引用变化更新，避免扫描三万余页。 */
+uint64
+kref_get(uint64 pa)
+{
+  managed_index(pa);
+  acquire(&kmem.lock);
+  uint64 count = kmem.refcnt[(pa - KERNBASE) / PGSIZE];
+  release(&kmem.lock);
+  return count;
+}
+
+uint64
+kshared_count(void)
+{
+  acquire(&kmem.lock);
+  uint64 count = kmem.shared;
+  release(&kmem.lock);
+  return count;
+}
+
+uint64
+kcow_copy_count(void)
+{
+  acquire(&kmem.lock);
+  uint64 count = kmem.copies;
+  release(&kmem.lock);
+  return count;
+}
+
+/* 仅在新页分配和数据复制都成功后调用；独占页直接恢复写权限不计作物理复制。 */
+void
+kcow_record_copy(void)
+{
+  acquire(&kmem.lock);
+  kmem.copies++;
+  release(&kmem.lock);
+}
+
+/* 启动时用真实物理页检查 1→2→3→2→1→0 的引用变化，验证共享期间原数据未被毒化。
+ * 所有检查结束后空闲页与共享页数恢复原值，供正式用户进程继续使用。 */
+void
+kref_selftest(void)
+{
+  uint64 free0 = kfreecount(), shared0 = kshared_count();
+  uchar *page = kalloc();
+  if (!page || kref_get((uint64)page) != 1)
+    panic("kref selftest: allocate");
+  page[17] = 0x27;
+  kref_inc((uint64)page);
+  kref_inc((uint64)page);
+  if (kref_get((uint64)page) != 3 || kshared_count() != shared0 + 1)
+    panic("kref selftest: share");
+  kfree(page);
+  if (kref_get((uint64)page) != 2 || page[17] != 0x27)
+    panic("kref selftest: first release");
+  kfree(page);
+  if (kref_get((uint64)page) != 1 || page[17] != 0x27 ||
+      kshared_count() != shared0)
+    panic("kref selftest: second release");
+  kfree(page);
+  if (kfreecount() != free0 || page[17] != FREE_POISON)
+    panic("kref selftest: final release");
+  kprintf("KREF SELFTEST PASS\n");
 }

@@ -1,0 +1,43 @@
+@startuml
+!pragma layout smetana
+left to right direction
+title Lab 5 单页写时复制的三个时刻
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 40
+skinparam ranksep 60
+
+package "一、fork 后" as stage1 {
+  rectangle "父页表项\n只读，COW" as p1
+  rectangle "子页表项\n只读，COW" as c1
+  rectangle "物理页 A\n引用数 2" as a1
+  p1 --> a1
+  c1 --> a1
+}
+
+package "二、子进程首次写入" as stage2 {
+  rectangle "父页表项\n只读，COW" as p2
+  rectangle "子页表项\n可写，非 COW" as c2
+  rectangle "物理页 A\n引用数 1" as a2
+  rectangle "物理页 B\n引用数 1，新复制" as b2
+  p2 --> a2
+  c2 --> b2
+}
+
+package "三、父进程随后写入" as stage3 {
+  rectangle "父页表项\n可写，非 COW" as p3
+  rectangle "子页表项\n可写，非 COW" as c3
+  rectangle "物理页 A\n引用数 1，原地恢复" as a3
+  rectangle "物理页 B\n引用数 1" as b3
+  p3 --> a3
+  c3 --> b3
+}
+
+stage1 -[hidden]-> stage2
+stage2 -[hidden]-> stage3
+note bottom of stage3
+  父进程写入时，A 已经只有一份引用。
+  恢复写权限即可继续使用 A，无需复制第三页。
+end note
+@enduml

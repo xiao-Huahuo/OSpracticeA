@@ -17,4 +17,12 @@ void trapinit(void);
 void uartintr(void);
 int tick_sleep(int count);
 
+/* 分配器同时维护每个物理页的引用数和 COW 观测值；增减、读取都经过同一把锁。 */
+void kref_inc(uint64 pa);
+uint64 kref_get(uint64 pa);
+uint64 kshared_count(void);
+uint64 kcow_copy_count(void);
+void kcow_record_copy(void);
+void kref_selftest(void);
+
 #endif

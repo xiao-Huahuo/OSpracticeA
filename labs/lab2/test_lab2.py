@@ -86,7 +86,9 @@ def main() -> None:
             wait_for(b"abc\r\n")
             wait_for(b"spin 2")
 
-            allowed = {"user_ecall", "s_timer", "s_external"}
+            # Lab 5 的合法 COW 写入会触发写缺页，仍须检查该异常已由内核处理而非终止进程。
+            required = {"user_ecall", "s_timer", "s_external"}
+            allowed = required | {"store_page_fault"}
             seen = set()
             for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
                 if "desc=" in line:
@@ -94,6 +96,7 @@ def main() -> None:
                     assert description in allowed, line
                     seen.add(description)
             assert seen == allowed, seen
+            assert b"lab3: user trap" not in output, bytes(output[-1000:])
             print("Lab 2 QEMU interaction: PASS")
         finally:
             process.terminate()

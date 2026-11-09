@@ -3,11 +3,13 @@
 #include "types.h"
 #include "riscv.h"
 #include "memlayout.h"
+#include "course_sid.h"
 #include "vmcore.h"
 #include "defs.h"
+#include "proc.h"
 
 /* 有效 PTE 的 R/W/X 全为 0 表示下一级表，带访问位的是叶项；每表 512 项，每项覆盖范围随层级变化。
- * PTE_NEW 借用硬件忽略的 RSW 位 9，只标记本次新表，提交时清掉，回滚时据此识别应释放的资源。 */
+ * PTE_NEW 借用非叶项的 RSW 位 9 标记本次新表；叶项的同一位是多路 COW 共享标记，二者按层级区分。 */
 #define PTE_NEW (1UL << 9)
 #define LEAF_BITS (PTE_R | PTE_W | PTE_X)
 #define PT_ENTRIES (PXMASK + 1)
@@ -111,7 +113,7 @@ int
 vmmap(pagetable_t table, uint64 va, uint64 pa, uint64 size, int flags)
 {
   uint64 done;
-  int allowed = LEAF_BITS | PTE_U | PTE_A | PTE_D;
+  int allowed = LEAF_BITS | PTE_U | PTE_A | PTE_D | PTE_COW | PTE_RSW1;
 
   /* VA、PA、size 都须页对齐，范围检查用减法避免加法溢出；W 必须伴随 R，叶项至少能读或执行。
    * 只接受规定的权限/状态位，V 由映射函数统一设置，避免调用方传入不合法 PTE 编码。 */
@@ -120,7 +122,8 @@ vmmap(pagetable_t table, uint64 va, uint64 pa, uint64 size, int flags)
   if (!size || va >= MAXVA || size > MAXVA - va ||
       pa >= MAXPA || size > MAXPA - pa ||
       (flags & ~allowed) || !(flags & (PTE_R | PTE_X)) ||
-      ((flags & PTE_W) && !(flags & PTE_R)))
+      ((flags & PTE_W) && !(flags & PTE_R)) ||
+      ((flags & PTE_W) && (flags & PTE_COW)))
     return -1;
 
   /* 先预查整个目标区间的已有有效叶项，发现冲突在写入前返回，以保持旧映射完整。
@@ -250,52 +253,138 @@ vmalloc(pagetable_t table, uint64 start, uint64 end, int flags)
   return 0;
 }
 
-/* 为 fork 深拷贝 [0,size) 的有效用户页：新物理页独立，读写执行权限沿用，guard 空洞跳过。
- * 新映射清除继承来的 A/D，等硬件重新记录访问；任一步失败销毁本次目标用户区，源空间保持原样。 */
+/* 为 fork 建立只读共享映射：可写页变为 COW，原本只读的代码页保持只读，guard 空洞跳过。
+ * 子表全部建立后才修改父表；中途失败先回滚子映射及引用，父表保持原样。 */
 int
 vmclone(pagetable_t dst, pagetable_t src, uint64 size)
 {
+  if (size > MAXVA)
+    return -1;
   for (uint64 va = 0; va < size; va += PGSIZE) {
     pte_t *pte = walk(src, va, 0);
     if (pte == 0 || !(*pte & PTE_V))
       continue;
-    if (!(*pte & PTE_U))
+    if (!(*pte & PTE_U) || !(*pte & LEAF_BITS))
       goto fail;
-    uchar *page = kalloc();
-    if (page == 0)
-      goto fail;
-    /* 通过已验证 PTE 得到父页的物理地址，在内核恒等映射中复制整页，避免把用户 VA 直接当内核指针。
-     * 映射失败时先释放尚未发布的新页，再走统一回滚；两份页表的物理页所有权始终分开。 */
-    const uchar *source = (uchar *)PTE2PA(*pte);
-    for (uint64 i = 0; i < PGSIZE; i++)
-      page[i] = source[i];
+    uint64 pa = PTE2PA(*pte);
     int flags = PTE_FLAGS(*pte) & ~(PTE_V | PTE_A | PTE_D);
-    if (vmmap(dst, va, (uint64)page, PGSIZE, flags) < 0) {
-      kfree(page);
+    /* 原本可写的页面清 W、置 COW；已只读的代码页没有 COW 标记，非法写入仍会被拒绝。
+     * 学号方案 0 在新增第三份引用前设置 RSW1；它位于叶项，和中间项的 PTE_NEW 不混用。 */
+    if (flags & PTE_W)
+      flags = (flags & ~PTE_W) | PTE_COW;
+#if LAB5_REFCNT_SCHEME == 0
+    if (kref_get(pa) >= 2)
+      flags |= PTE_RSW1;
+#endif
+    if (vmmap(dst, va, pa, PGSIZE, flags) < 0)
       goto fail;
-    }
+    kref_inc(pa);
   }
+
+  /* 子进程仍处于 USED，成功前无法被调度；此时逐页同步父表写保护，随后刷新父进程的旧 TLB。
+   * 本轮单 hart 中内核态时钟中断不调度，因此父表在提交前不会被用户代码写入。 */
+  for (uint64 va = 0; va < size; va += PGSIZE) {
+    pte_t *parent = walk(src, va, 0);
+    if (parent == 0 || !(*parent & PTE_V))
+      continue;
+    pte_t *child = walk(dst, va, 0);
+    if (child == 0 || !(*child & PTE_V))
+      panic("cow clone: missing child mapping");
+    if (*child & PTE_COW)
+      *parent = (*parent & ~PTE_W) | PTE_COW;
+    if (*child & PTE_RSW1)
+      *parent |= PTE_RSW1;
+  }
+  sfence_vma();
   return 0;
 fail:
   vmunmap(dst, 0, PGROUNDUP(size), 1);
   return -1;
 }
 
+/* 记录一次真实复制，供 pmc(0) 与本进程预算使用；只有目标表属于当前进程时才增加其预算。
+ * 等于预算的那一次打印告警，之后继续复制；内核自测的临时页表不归属任何进程。 */
+static void
+record_cow_copy(pagetable_t table)
+{
+  kcow_record_copy();
+  struct proc *p = myproc();
+  if (p == 0 || p->pagetable != table)
+    return;
+  acquire(&p->lock);
+  uint64 copies = ++p->cow_copies;
+  int pid = p->pid;
+  release(&p->lock);
+  if (copies == LAB5_COW_BUDGET)
+    kprintf("[cow] pid=%d reached budget=%d, continue copying\n",
+            pid, LAB5_COW_BUDGET);
+}
+
+/* 将一个合法 COW 叶项变为可写：只有一份引用时原地恢复，多份引用时复制完整物理页。
+ * 新映射先发布并刷新 TLB，再递减旧页引用；只有实际分配并复制才计入 pmc 和进程预算。 */
+int
+cow_alloc(pagetable_t table, uint64 va)
+{
+  if (table == 0 || va >= MAXVA)
+    return -1;
+  pte_t *pte = walk(table, PGROUNDDOWN(va), 0);
+  if (pte == 0 || !(*pte & PTE_V) || !(*pte & PTE_U) || !(*pte & PTE_R))
+    return -1;
+  if (*pte & PTE_W)
+    return 0;
+  if (!(*pte & PTE_COW))
+    return -1;
+
+  uint64 oldpa = PTE2PA(*pte), refs = kref_get(oldpa);
+  if (refs == 0)
+    panic("cow: unowned page");
+  if (refs == 1) {
+    *pte = (*pte & ~(PTE_COW | PTE_RSW1)) | PTE_W;
+    sfence_vma();
+    return 0;
+  }
+  /* 分配失败时旧 PTE 和旧引用均未改变；成功后复制内容，再把目标进程改指向独占新页。 */
+  uchar *page = kalloc();
+  if (!page)
+    return -1;
+  for (uint64 i = 0; i < PGSIZE; i++)
+    page[i] = ((const uchar *)oldpa)[i];
+  uint64 flags = PTE_FLAGS(*pte) & ~(PTE_COW | PTE_RSW1);
+  *pte = PA2PTE((uint64)page) | flags | PTE_W;
+  sfence_vma();
+  kfree((void *)oldpa);
+  record_cow_copy(table);
+  return 0;
+}
+
 /* 预先检查整个用户缓冲的地址范围与逐页权限，成功 0、失败 -1；用 MAXVA-va 判断尾部溢出。
- * 每轮推进到当前页末或数据末，保证跨页后重新校验，使后页非法时可以在实际复制前拒绝整个请求。 */
+ * 第一遍只检查权限，第二遍才分离写入所需的 COW 页，避免后页非法时先修改前页映射。 */
 int
 vmcheck(pagetable_t table, uint64 va, uint64 count, int write)
 {
   if (va >= MAXVA || count > MAXVA - va)
     return -1;
+  uint64 start = va, total = count;
   while (count) {
     uint64 n = PGSIZE - (va & (PGSIZE - 1));
-    if (vmaddr(table, va, write) == 0)
+    pte_t *pte = walk(table, va, 0);
+    if (pte == 0 || !(*pte & PTE_V) || !(*pte & PTE_U) ||
+        !(*pte & PTE_R) || (write && !(*pte & (PTE_W | PTE_COW))))
       return -1;
     if (n > count)
       n = count;
     va += n;
     count -= n;
+  }
+  /* 通过完整范围检查后，逐页恢复或复制 COW 映射；零长度请求不会触碰任何页。 */
+  while (write && total) {
+    uint64 n = PGSIZE - (start & (PGSIZE - 1));
+    if (cow_alloc(table, start) < 0)
+      return -1;
+    if (n > total)
+      n = total;
+    start += n;
+    total -= n;
   }
   return 0;
 }
@@ -313,8 +402,7 @@ copyuser(pagetable_t table, void *kernel, uint64 user, uint64 count, int out)
     uchar *page = (uchar *)vmaddr(table, user, out);
     if (n > count)
       n = count;
-    /* 本页物理地址已经过验证，按方向在内核缓冲与该页之间搬运；随后同时推进双方位置。
-     * 整个复制中不修改页表，本轮单 hart 中断也不修改用户映射，因此预检查后的映射保持稳定。 */
+    /* 预检查已完成 COW 分离，这里重新翻译本页，再按方向搬运并推进双方位置。 */
     for (uint64 i = 0; i < n; i++) {
       if (out)
         page[i] = buffer[i];
@@ -335,7 +423,7 @@ copyin(pagetable_t table, void *dst, uint64 src, uint64 count)
   return copyuser(table, dst, src, count, 0);
 }
 
-/* 把内核 src 的 count 字节写入用户 dst；要求每页都具有 U/W，预检查失败时保持目的区原样。 */
+/* 把内核 src 写入用户 dst；预检查允许原本可写的 COW 页并先分离，真正只读页仍拒绝。 */
 int
 copyout(pagetable_t table, uint64 dst, const void *src, uint64 count)
 {

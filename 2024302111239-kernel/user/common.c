@@ -1,5 +1,5 @@
-/* Shell 专用 gets 钩子：字符流 read 已交付的退格在用户态撤销缓冲末尾字符。
- * 构建规则仅为 sh 包装 gets，其余程序仍使用课程用户库原入口。 */
+/* Shell 专用 gets 钩子：退格撤销当前字符，行结束符只作为输入边界而不放进参数。
+ * 构建规则仅为 sh 包装 gets，其余程序仍使用课程用户库原入口；课程 Shell 保持原字节。 */
 #include "kernel/types.h"
 #include "user/user.h"
 
@@ -15,9 +15,9 @@ __wrap_gets(char *buf, int max)
         i--;
       continue;
     }
-    buf[i++] = c;
     if (c == '\n' || c == '\r')
       break;
+    buf[i++] = c;
   }
   buf[i] = 0;
   return buf;

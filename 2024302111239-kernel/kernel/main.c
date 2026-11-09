@@ -42,6 +42,9 @@ kernel_main(void)
   kprintf("SELFTEST long=[%s]\n", LONG_BLOCK LONG_BLOCK LONG_BLOCK LONG_BLOCK
                                LONG_BLOCK LONG_BLOCK LONG_BLOCK LONG_BLOCK);
 
+  /* 保留 Lab 1 的前三行输出后，再验证真实物理页的引用计数与最后一次释放。 */
+  kref_selftest();
+
 /* 条件编译自测在用户进程运行前制造真实 OOM 并检查回滚；正式构建关闭该宏。
  * 先安装陷阱与 UART 接收，再创建 sh；调度器接管后，本启动函数按设计持续留在调度循环中。 */
 #ifdef LAB3_SELFTEST

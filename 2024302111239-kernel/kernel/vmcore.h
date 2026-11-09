@@ -7,6 +7,10 @@
  * 这些位用于观测访问状态，读写执行许可仍分别由 R/W/X/U 决定。 */
 #define PTE_A (1UL << 6)
 #define PTE_D (1UL << 7)
+/* 叶子项的两个软件保留位：COW 代表原本可写的共享页，RSW1 记录三路及以上共享。
+ * 中间页表项的同一 bit 9 仍只用于 vmmap 临时事务标记，按叶项与非叶项区分含义。 */
+#define PTE_COW (1UL << 8)
+#define PTE_RSW1 (1UL << 9)
 
 /* kinit 从内核结束地址之后建立托管范围；kalloc 返回已清零且归调用方独占的一页，耗尽返回空指针。
  * kfree 只接受本分配器当前已分配的对齐页；freecount 是当前空闲数，pagecount 是扣除配额后的托管总数。 */
@@ -22,11 +26,13 @@ int vmmap(pagetable_t table, uint64 va, uint64 pa, uint64 size, int flags);
 pte_t *vmwalk(pagetable_t table, uint64 va);
 uint64 vmaddr(pagetable_t table, uint64 va, int write);
 /* vmunmap 先失效并刷新 TLB，release 决定是否释放叶子页；vmfree 仅销毁页表结构。
- * vmalloc 拥有并回滚新增用户页，vmclone 深拷贝有效用户页并跳过 guard 空洞，成功 0、失败 -1。 */
+ * vmalloc 拥有并回滚新增用户页，vmclone 建立只读共享并跳过 guard 空洞，成功 0、失败 -1。 */
 void vmunmap(pagetable_t table, uint64 va, uint64 size, int release);
 void vmfree(pagetable_t table);
 int vmalloc(pagetable_t table, uint64 start, uint64 end, int flags);
 int vmclone(pagetable_t dst, pagetable_t src, uint64 size);
+/* 处理合法 COW 写入：独占时恢复写权限，共享时复制一页；非法地址或内存耗尽返回 -1。 */
+int cow_alloc(pagetable_t table, uint64 va);
 /* vmcheck 检查整个用户范围，copyin 把用户数据送入内核，copyout 把内核数据写回用户。
  * copyinstr 还要求在 max 内遇到零终止符；跨页会逐页翻译，并拒绝越界、U 位缺失及权限不足。 */
 int vmcheck(pagetable_t table, uint64 va, uint64 count, int write);

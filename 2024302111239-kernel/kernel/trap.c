@@ -76,7 +76,7 @@ tick_sleep(int count)
   acquire(&tickslock);
   uint64 start = ticks;
   while (ticks - start < (uint64)count) {
-    if (myproc()->killed) {
+    if (proc_killed(myproc())) {
       release(&tickslock);
       return -1;
     }
@@ -101,18 +101,29 @@ usertrap(void)
     p->trapframe->epc += 4;
     intr_on();
     syscall();
+  } else if (r_scause() == 15) {
+    /* 写缺页仅对有效用户 COW 页恢复或复制；代码页、保护页和资源耗尽仍结束当前进程。
+     * 参数 0 在已有终止标志时跳过复制，参数 1 先处理当前缺页，再由末尾统一检查退出。 */
+#if LAB5_KILL_SEMANTICS == 0
+    if (proc_killed(p))
+      proc_exit(-1);
+#endif
+    if (cow_alloc(p->pagetable, r_stval()) < 0) {
+      kprintf("lab3: user trap pid=%d cause=%lx va=%lx\n", p->pid, r_scause(), r_stval());
+      proc_setkilled(p);
+    }
   /* 非 ecall 先交设备分发，未识别的用户异常打印原因/地址并标记 killed，结束用户进程而保留内核运行。
    * 时钟事件可 yield 让其他就绪进程运行；时钟和外设返回保留原 epc，不套用系统调用的加 4。 */
   } else if ((interrupt = devintr()) == 0) {
     kprintf("lab3: user trap pid=%d cause=%lx va=%lx\n", p->pid, r_scause(), r_stval());
-    p->killed = 1;
+    proc_setkilled(p);
   } else if (interrupt == 2) {
     proc_account_user_tick();
     proc_yield();
   }
   /* 异常进程在返回用户态前退出，正常进程可在当前内核上下文处理 Control+P 的观测请求。
    * 最后统一走 usertrapret，避免各分支遗漏页表、向量或权限状态的恢复步骤。 */
-  if (p->killed)
+  if (proc_killed(p))
     proc_exit(-1);
   proc_dump_poll();
   usertrapret();

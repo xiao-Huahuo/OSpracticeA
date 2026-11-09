@@ -38,7 +38,7 @@ struct cpu {
   int noff, intena, rr_cursor;
 };
 
-/* 进程对象拥有用户页表、用户页、trapframe 和独立内核栈；失败创建及父进程回收统一释放这些资源。
+/* 进程对象拥有用户页表、trapframe 和独立内核栈，用户物理页可以由 COW 共享并逐次释放引用。
  * parent 连接父子关系，chan 记录睡眠条件，context 使进程恢复到上次让出 CPU 的内核位置。 */
 struct proc {
   struct spinlock lock;
@@ -58,6 +58,8 @@ struct proc {
    * setickets 保留用户设置，ID 9 把 1 解释为低优先级、较大值解释为高优先级。 */
   int cpu_ticks, last_slice_ticks, tickets;
   int base_priority, priority, wait_ticks;
+  /* 当前进程生命周期中实际完成的 COW 页复制数；达到学号预算时告警一次，之后继续复制。 */
+  uint64 cow_copies;
 };
 
 /* myproc 返回调度器设置的当前进程；procinit 建立首个 sh；sbrk 成功返回旧边界，失败返回全 1。
@@ -78,11 +80,15 @@ void proc_account_user_tick(void);
 void proc_age_runnable(void);
 int proc_schedstat(int pid, int *cpu_ticks, int *slice_ticks);
 int proc_setickets(int tickets);
-/* fork 为父子建立独立用户内存，exec 用完整新空间替换旧空间，wait 等待并回收退出的子进程。
+/* 终止标志由进程锁保护；请求终止时还要唤醒睡眠进程，让它有机会检查标志并退出。 */
+int proc_kill(int pid);
+int proc_killed(struct proc *p);
+void proc_setkilled(struct proc *p);
+/* fork 共享用户页并以 COW 隔离后续写入，exec 替换旧空间，wait 等待并回收退出的子进程。
  * swtch(old,new) 的两个参数必须指向与汇编偏移一致的 context，切换后继续的是新 context 的 ra。 */
 int proc_fork(void);
 int proc_wait(int *status);
-int proc_exec(struct proc *p, const char *name);
+int proc_exec(struct proc *p, const char *name, char *const *argv, int argc);
 void proc_exit(int status) __attribute__((noreturn));
 void usertrapret(void) __attribute__((noreturn));
 void swtch(struct context *old, struct context *new);

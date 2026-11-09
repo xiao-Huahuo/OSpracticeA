@@ -136,7 +136,7 @@ consolegetc(int block)
     acquire(&input_lock);
     if (input_read != input_write)
       break;
-    if (!block) {
+    if (!block || proc_killed(myproc())) {
       release(&input_lock);
       return -1;
     }

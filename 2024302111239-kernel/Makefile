@@ -42,6 +42,8 @@ UPROGS += bench lottery_test stride_test
 UPROGS += priority9
 # Lab 5 课程赠送的三个测试程序进入同一内嵌程序表。
 UPROGS += zerocopy cowpair echo
+# 自编综合测试覆盖 COW 引用、参数边界、配额和终止。
+UPROGS += cowtest
 kernel/userimg.S: user-flat/badecall.bin user-flat/bufstorm.bin \
                   user-flat/inputcheck.bin user-flat/badptr.bin
 

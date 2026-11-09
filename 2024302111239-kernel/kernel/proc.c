@@ -1,4 +1,4 @@
-/* 进程生命周期、调度与地址空间装配：每个进程独占用户页、trapframe 和内核栈。
+/* 进程生命周期、调度与地址空间装配：每个进程独占页表、trapframe 和内核栈，用户页可按 COW 共享。
  * 每进程锁保护状态与统计，wait_lock 保护亲子关系；调度器与进程在 swtch 两端交接进程锁。 */
 #include "types.h"
 #include "riscv.h"
@@ -68,6 +68,7 @@ freeproc(struct proc *p)
   p->pid = p->xstatus = p->killed = 0;
   p->cpu_ticks = p->last_slice_ticks = p->tickets = 0;
   p->base_priority = p->priority = p->wait_ticks = 0;
+  p->cow_copies = 0;
   acquire(&p->lock);
   p->state = UNUSED;
   release(&p->lock);
@@ -113,6 +114,7 @@ allocproc(void)
   p->killed = p->xstatus = 0;
   p->sz = p->heap_start = 0;
   p->cpu_ticks = p->last_slice_ticks = p->wait_ticks = 0;
+  p->cow_copies = 0;
   p->tickets = 7 + COURSE_SID % 13;
   p->base_priority = p->priority = 1;
   for (uint64 i = 0; i < sizeof(p->context); i++)
@@ -204,12 +206,44 @@ fail:
   return 0;
 }
 
-/* exec 替换当前程序而保留进程身份：先核对映像布局并建立完整新空间，再一次性交换根表和边界。
- * 所有申请在提交前完成；返回 -1 时旧空间和用户现场继续有效，成功后旧空间才被销毁。 */
-int
-proc_exec(struct proc *p, const char *name)
+/* 从栈顶向下放置参数字符串和以零结尾的指针数组；每个字符串及最终 argv 地址按 16 字节对齐。
+ * 写入目标是尚未提交的新页表，任何空间不足或复制失败都交由调用方销毁整个新空间。 */
+static int
+build_user_stack(pagetable_t table, uint64 top, char *const *argv, int argc,
+                 uint64 *result)
 {
-  uint64 bytes, heap;
+  uint64 pointers[MAXARG + 1], bottom = top - USERSTACK * PGSIZE, sp = top;
+  if (argc < 0 || argc > MAXARG || (argc && argv == 0))
+    return -1;
+  for (int i = 0; i < argc; i++) {
+    uint64 length = 1;
+    while (argv[i][length - 1])
+      length++;
+    if (length > sp - bottom)
+      return -1;
+    sp = (sp - length) & ~15UL;
+    if (sp < bottom || copyout(table, sp, argv[i], length) < 0)
+      return -1;
+    pointers[i] = sp;
+  }
+  /* 哨兵紧跟最后一个参数指针，对齐填充留在指针数组与字符串区之间。 */
+  pointers[argc] = 0;
+  uint64 bytes = (argc + 1UL) * sizeof(uint64);
+  if (bytes > sp - bottom)
+    return -1;
+  sp = (sp - bytes) & ~15UL;
+  if (sp < bottom || copyout(table, sp, pointers, bytes) < 0)
+    return -1;
+  *result = sp;
+  return 0;
+}
+
+/* exec 替换当前程序而保留进程身份：先建立新页表和参数栈，再一次性交换根表与用户现场。
+ * 所有申请在提交前完成；失败时旧空间继续有效，成功返回 argc 供系统调用分发写入 a0。 */
+int
+proc_exec(struct proc *p, const char *name, char *const *argv, int argc)
+{
+  uint64 bytes, heap, sp;
   const struct image_layout *image = find_image(name, &bytes);
   if (!image || bytes > image->size || image->entry >= image->data ||
       image->data & (PGSIZE - 1) || image->size >= TRAPFRAME -
@@ -218,8 +252,12 @@ proc_exec(struct proc *p, const char *name)
   pagetable_t next = load_image(p, image, bytes, &heap);
   if (!next)
     return -1;
+  if (build_user_stack(next, heap, argv, argc, &sp) < 0) {
+    free_user_pages(next, heap);
+    return -1;
+  }
 
-  /* 从这里开始提交新映像，设置 sz/heap_start、清空旧寄存器并安装 ELF 入口与新栈顶。
+  /* 从这里开始提交新映像，清空旧寄存器并安装 ELF 入口、argc 和 argv。
    * 用户返回前 usertrapret 会重填内核页表/栈/陷入入口；旧页表已处于非活动状态，可在提交后回收。 */
   pagetable_t old = p->pagetable;
   uint64 oldsize = p->sz;
@@ -228,9 +266,11 @@ proc_exec(struct proc *p, const char *name)
   for (uint64 i = 0; i < sizeof(*p->trapframe); i++)
     ((char *)p->trapframe)[i] = 0;
   p->trapframe->epc = image->entry;
-  p->trapframe->sp = heap;
+  p->trapframe->sp = sp;
+  p->trapframe->a0 = argc;
+  p->trapframe->a1 = sp;
   free_user_pages(old, oldsize);
-  return 0;
+  return argc;
 }
 
 /* 调整进程堆的字节边界：正数即时分配，负数回收完整多余页，零返回当前边界；成功返回旧边界。
@@ -314,7 +354,7 @@ procinit(void)
   for (int i = 0; i < NCPU; i++)
     cpus[i].rr_cursor = -1;
   struct proc *init = allocproc();
-  if (init == 0 || proc_exec(init, "sh") < 0) {
+  if (init == 0 || proc_exec(init, "sh", 0, 0) < 0) {
     kprintf("lab2: shell init failed\n");
     for (;;)
       ;
@@ -414,6 +454,11 @@ proc_sleep(void *chan, struct spinlock *condition)
 {
   struct proc *p = myproc();
   acquire(&p->lock);
+  /* 终止请求若先于睡眠登记到达，保留条件锁直接返回，让调用方重新检查终止标志。 */
+  if (p->killed) {
+    release(&p->lock);
+    return;
+  }
   release(condition);
   p->chan = chan;
   p->state = SLEEPING;
@@ -509,7 +554,49 @@ proc_setickets(int tickets)
   return 0;
 }
 
-/* 建立子进程的独立页和上下文，继承父地址边界并逐页深拷贝；失败清理子资源，父进程保持原样。
+/* 读写终止标志均持目标进程锁；内核异常先登记标志，再由用户返回路径统一退出。 */
+int
+proc_killed(struct proc *p)
+{
+  acquire(&p->lock);
+  int killed = p->killed;
+  release(&p->lock);
+  return killed;
+}
+
+void
+proc_setkilled(struct proc *p)
+{
+  acquire(&p->lock);
+  p->killed = 1;
+  release(&p->lock);
+}
+
+/* 按 PID 请求进程退出；睡眠进程改为可运行，让它从原等待点恢复并检查终止标志。
+ * 每次只持目标锁，找不到存活进程时返回 -1，保留普通无效参数的错误语义。 */
+int
+proc_kill(int pid)
+{
+  if (pid < 1)
+    return -1;
+  for (int i = 0; i < NPROC; i++) {
+    struct proc *p = &procs[i];
+    acquire(&p->lock);
+    if (p->pid == pid && p->state != UNUSED && p->state != USED &&
+        p->state != ZOMBIE) {
+      p->killed = 1;
+      if (p->state == SLEEPING)
+        p->state = RUNNABLE;
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}
+
+/* 建立子进程独立页表和上下文，共享父进程的有效用户页并对可写页设置 COW 写保护。
+ * 映射失败时清理子资源，父页表与引用数维持创建前状态。
  * 父返回子 PID，子返回 0，区别来自子 trapframe.a0；子进入 U 态前会重填自己的内核返回环境。 */
 int
 proc_fork(void)
@@ -553,6 +640,11 @@ proc_wait(int *status)
 
   acquire(&wait_lock);
   for (;;) {
+    /* 终止请求可唤醒等待子进程的父亲；退出前先释放关系锁，避免再次睡眠。 */
+    if (proc_killed(parent)) {
+      release(&wait_lock);
+      return -1;
+    }
     int found = 0;
     for (int i = 0; i < NPROC; i++) {
       struct proc *child = &procs[i];

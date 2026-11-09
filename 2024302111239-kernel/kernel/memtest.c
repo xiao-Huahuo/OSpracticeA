@@ -83,7 +83,7 @@ allocator_test(void)
   page = kalloc();
   page[17] = 23;
   kfree(page);
-  check(page[17] == 0xa5, "freed-page poison");
+  check(page[17] == 0x5a, "freed-page poison");
   page = kalloc();
   check(page[17] == 0, "reallocated page zero");
   kfree(page);
@@ -139,8 +139,8 @@ mapping_test(void)
   kprintf("MEMTEST mapping rollback PASS\n");
 }
 
-/* 构造一页 RX、一页 RW，中间留 guard 空洞；先压低页预算验证 clone 失败完整回滚。
- * 恢复内存后验证深拷贝物理隔离、只读权限继承和空洞保留，再检查受控拷贝的权限与溢出拒绝。 */
+/* 构造一页 RX、一页 RW，中间留 guard 空洞；先压低页预算验证共享映射失败时父表与引用数不变。
+ * 恢复后检查代码页只读共享、数据页 COW 分离及受控拷贝，继续覆盖原有跨权限和越界边界。 */
 static void
 copy_clone_test(void)
 {
@@ -153,13 +153,20 @@ copy_clone_test(void)
         "writable source");
   a[0] = 19;
   b[0] = 27;
-  consume(2);
-  check(vmclone(dst, src, 3 * PGSIZE) == -1 && kfreecount() == 2,
+  pte_t code_before = *vmwalk(src, 0), data_before = *vmwalk(src, 2 * PGSIZE);
+  consume(1);
+  check(vmclone(dst, src, 3 * PGSIZE) == -1 && kfreecount() == 1,
         "clone OOM rollback");
+  check(*vmwalk(src, 0) == code_before && *vmwalk(src, 2 * PGSIZE) == data_before &&
+        kref_get((uint64)a) == 1 && kref_get((uint64)b) == 1,
+        "clone OOM preserves source and references");
   restore();
   check(vmclone(dst, src, 3 * PGSIZE) == 0, "clone success");
-  check(PTE2PA(*vmwalk(dst, 0)) != (uint64)a &&
-        !(*vmwalk(dst, 0) & PTE_W), "clone isolation and permissions");
+  check(PTE2PA(*vmwalk(dst, 0)) == (uint64)a &&
+        !(*vmwalk(dst, 0) & (PTE_W | PTE_COW)) &&
+        (*vmwalk(dst, 2 * PGSIZE) & PTE_COW) &&
+        (*vmwalk(src, 2 * PGSIZE) & PTE_COW) && kref_get((uint64)b) == 2,
+        "clone shares readonly and protects writable pages");
   check(vmaddr(dst, PGSIZE, 0) == 0, "clone skips guard hole");
   /* 修改子空间的可写页后，父页字节仍应保持原值，以实际内容证明物理隔离。
    * 只读页允许 copyin，拒绝 copyout；接近地址上界的溢出请求也必须返回错误。 */
@@ -174,6 +181,77 @@ copy_clone_test(void)
   vmfree(src);
   vmfree(dst);
   kprintf("MEMTEST copy and clone PASS\n");
+}
+
+/* 两个源页跨 2 MB 边界，目标表只有足够映射首个页的页表预算。
+ * 第二个页缺少页表页时，检查首个共享引用撤回、父表保持原值、目标表不残留映射。 */
+static void
+cow_clone_rollback_test(void)
+{
+  uint64 free0 = kfreecount(), shared0 = kshared_count();
+  uint64 second_va = 1UL << 21;
+  pagetable_t src = kalloc(), dst = kalloc();
+  uchar *first = kalloc(), *second = kalloc();
+  check(src && dst && first && second, "cow rollback setup");
+  check(vmmap(src, 0, (uint64)first, PGSIZE, PTE_U | PTE_R | PTE_W) == 0 &&
+        vmmap(src, second_va, (uint64)second, PGSIZE, PTE_U | PTE_R | PTE_W) == 0,
+        "cow rollback source");
+  pte_t before0 = *vmwalk(src, 0), before1 = *vmwalk(src, second_va);
+  consume(2);
+  check(vmclone(dst, src, second_va + PGSIZE) == -1 && kfreecount() == 2,
+        "cow partial clone OOM");
+  check(*vmwalk(src, 0) == before0 && *vmwalk(src, second_va) == before1 &&
+        kref_get((uint64)first) == 1 && kref_get((uint64)second) == 1 &&
+        vmaddr(dst, 0, 0) == 0 && kshared_count() == shared0,
+        "cow partial clone rollback");
+  restore();
+  vmunmap(src, 0, second_va + PGSIZE, 1);
+  vmfree(src);
+  vmfree(dst);
+  check(kfreecount() == free0, "cow rollback conservation");
+  kprintf("MEMTEST COW clone rollback PASS\n");
+}
+
+/* 构造一父两子共享同一可写页，检查方案 0 的 RSW1 只作用于叶项且第三份引用确实出现。
+ * 两个子表先后写入各复制一次，父表成为独占后原地恢复，最后比较页数与共享计数。 */
+static void
+cow_three_way_test(void)
+{
+  uint64 free0 = kfreecount(), shared0 = kshared_count(), copies0 = kcow_copy_count();
+  pagetable_t parent = kalloc(), first = kalloc(), second = kalloc();
+  uchar *page = kalloc();
+  check(parent && first && second && page, "cow three-way setup");
+  page[0] = 37;
+  check(vmmap(parent, 0, (uint64)page, PGSIZE, PTE_U | PTE_R | PTE_W) == 0,
+        "cow original page");
+  check(vmclone(first, parent, PGSIZE) == 0 &&
+        vmclone(second, parent, PGSIZE) == 0 && kref_get((uint64)page) == 3,
+        "cow three references");
+  check((*vmwalk(parent, 0) & (PTE_COW | PTE_RSW1)) == (PTE_COW | PTE_RSW1) &&
+        (*vmwalk(second, 0) & (PTE_COW | PTE_RSW1)) == (PTE_COW | PTE_RSW1) &&
+        kshared_count() == shared0 + 1, "cow overflow marker");
+  /* 先耗尽空闲池，让真实写时复制失败；旧页表项、引用数和共享页统计都须保持不变。 */
+  pte_t old_first = *vmwalk(first, 0);
+  consume(0);
+  check(cow_alloc(first, 0) == -1 && *vmwalk(first, 0) == old_first &&
+        kref_get((uint64)page) == 3 && kshared_count() == shared0 + 1,
+        "cow allocation OOM preserves sharing");
+  restore();
+  check(cow_alloc(first, 0) == 0 && cow_alloc(second, 0) == 0 &&
+        kref_get((uint64)page) == 1 && cow_alloc(parent, 0) == 0,
+        "cow split then restore");
+  check(kcow_copy_count() == copies0 + 2 &&
+        !(*vmwalk(parent, 0) & (PTE_COW | PTE_RSW1)) &&
+        (*vmwalk(parent, 0) & PTE_W) && page[0] == 37,
+        "cow exact copies and exclusive restore");
+  vmunmap(parent, 0, PGSIZE, 1);
+  vmunmap(first, 0, PGSIZE, 1);
+  vmunmap(second, 0, PGSIZE, 1);
+  vmfree(parent);
+  vmfree(first);
+  vmfree(second);
+  check(kfreecount() == free0 && kshared_count() == shared0, "cow three-way conservation");
+  kprintf("MEMTEST three-way COW PASS\n");
 }
 
 /* 把一段数据放在两页交界处，分别去掉后页的 W、U，验证失败前整段权限检查生效。
@@ -230,7 +308,7 @@ exec_failure_test(void)
   /* 这 3 页只够新用户表的根与高地址两级表，随后装入 hi 时会真实失败。
    * 恢复 held 后再核对总计数，最后主动销毁临时旧空间与 trapframe，避免测试本身留下资源。 */
   consume(3);
-  check(proc_exec(&p, "hi") == -1 && kfreecount() == 3, "exec OOM rollback");
+  check(proc_exec(&p, "hi", 0, 0) == -1 && kfreecount() == 3, "exec OOM rollback");
   check(p.pagetable == old && p.sz == PGSIZE && p.trapframe->epc == 123,
         "exec preserves original process");
   restore();
@@ -250,6 +328,8 @@ memtest(void)
   allocator_test();
   mapping_test();
   copy_clone_test();
+  cow_clone_rollback_test();
+  cow_three_way_test();
   copy_boundary_test();
   exec_failure_test();
   check(kfreecount() == before, "all tests conserve physical pages");
