@@ -45,13 +45,14 @@ kernel_main(void)
   /* 保留 Lab 1 的前三行输出后，再验证真实物理页的引用计数与最后一次释放。 */
   kref_selftest();
 
-/* 条件编译自测在用户进程运行前制造真实 OOM 并检查回滚；正式构建关闭该宏。
- * 先安装陷阱与 UART 接收，再创建 sh；调度器接管后，本启动函数按设计持续留在调度循环中。 */
-#ifdef LAB3_SELFTEST
-  memtest();
-#endif
+/* 内存自测包含从磁盘加载程序的失败回滚，移到首进程完成磁盘初始化后执行。 */
   trapinit();
   consoleinit();
+  /* 这些初始化只建立内存状态与设备队列，真正读取磁盘留给有进程上下文的 forkret。 */
+  binit();
+  iinit();
+  fileinit();
+  virtio_disk_init();
   procinit();
   scheduler();
 }

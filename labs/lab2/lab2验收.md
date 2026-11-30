@@ -34,10 +34,10 @@ python3 ../labs/lab1/test_lab1.py
 
 以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-1. Shell 请求读取键盘时，CPU 记录返回位置并进入内核，跳板代码保存用户寄存器，切换到内核栈。（代码：[user/sh.c:main](../../2024302111239-kernel/user/sh.c)、[user/usys.pl:entry](../../2024302111239-kernel/user/usys.pl)、[kernel/trampoline.S:uservec](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/syscall.c:sys_read](../../2024302111239-kernel/kernel/syscall.c)）
+1. Shell 请求读取键盘时，CPU 记录返回位置并进入内核，跳板代码保存用户寄存器，切换到内核栈。（代码：[user/sh.c:main](../../2024302111239-kernel/user/sh.c)、[user/usys.pl:entry](../../2024302111239-kernel/user/usys.pl)、[kernel/trampoline.S:uservec](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/sysfile.c:sys_read](../../2024302111239-kernel/kernel/sysfile.c)）
 2. 如果输入缓冲区为空，内核让 Shell 睡眠，CPU 可以运行其他进程。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_sleep、scheduler](../../2024302111239-kernel/kernel/proc.c)）
 3. 按键到达后，串口产生中断，内核把字符放入环形缓冲区并唤醒 Shell。（代码：[kernel/trap.c:devintr](../../2024302111239-kernel/kernel/trap.c)、[kernel/console.c:uartintr](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_wakeup](../../2024302111239-kernel/kernel/proc.c)）
-4. Shell 再次运行时，内核把字符交给 Shell，恢复用户现场。Shell 收齐命令后启动相应程序。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/syscall.c:sys_read](../../2024302111239-kernel/kernel/syscall.c)、[kernel/trap.c:usertrapret](../../2024302111239-kernel/kernel/trap.c)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[user/sh.c:main](../../2024302111239-kernel/user/sh.c)）
+4. Shell 再次运行时，内核把字符交给 Shell，恢复用户现场。Shell 收齐命令后启动相应程序。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/sysfile.c:sys_read](../../2024302111239-kernel/kernel/sysfile.c)、[kernel/trap.c:usertrapret](../../2024302111239-kernel/kernel/trap.c)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[user/sh.c:main](../../2024302111239-kernel/user/sh.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -49,7 +49,7 @@ python3 ../labs/lab1/test_lab1.py
 
 ### 第二题：个人输入缓冲区在哪里，改成 8 字节会出现什么？
 
-涉及文件：`kernel/course_sid.h`、`kernel/console.c`、`kernel/trap.c`、`kernel/proc.c`、`kernel/syscall.c`。
+涉及文件：`kernel/course_sid.h`、`kernel/console.c`、`kernel/trap.c`、`kernel/proc.c`、`kernel/syscall.c`、`kernel/sysfile.c`、`kernel/file.c`。
 
 基本回答：`course_sid.h` 指定 128 字节的环形输入缓冲和逐字符唤醒方式。若容量改为 8 字节，在已有 8 字节尚未读走时，第 9 个字符会因缓冲已满而丢弃，连续输入就会缺字。
 

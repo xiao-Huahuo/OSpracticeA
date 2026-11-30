@@ -31,6 +31,8 @@ devintr(void)
     int irq = *claim;
     if (irq == UART0_IRQ)
       uartintr();
+    else if (irq == VIRTIO0_IRQ)
+      virtio_disk_intr();
     if (irq)
       *claim = irq;
     return 1;
@@ -60,7 +62,8 @@ trapinit(void)
   initlock(&tickslock, "ticks");
   w_stvec((uint64)kernelvec);
   *priority = 1;
-  *enable |= 1 << UART0_IRQ;
+  *(volatile uint32 *)(PLIC + VIRTIO0_IRQ * 4) = 1;
+  *enable |= (1 << UART0_IRQ) | (1 << VIRTIO0_IRQ);
   w_sie(r_sie() | SIE_SEIE | SIE_STIE);
 }
 

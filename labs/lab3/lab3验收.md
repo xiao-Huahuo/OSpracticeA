@@ -41,9 +41,9 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
 1. 内核先把物理内存按 4 KB 分页，用位图记录哪些页可用，分配顺序和额度由学号参数确定。（代码：[kernel/kalloc.c:kinit、select_page、kalloc](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/course_sid.h:LAB3_ALLOC_ORDER、LAB3_MEMCAP_DELTA](../../2024302111239-kernel/kernel/course_sid.h)）
-2. 装入进程时，内核分配物理页并建立三级页表，登记虚拟地址到物理页的对应关系，同时设置读、写、执行权限。（代码：[kernel/proc.c:load_image](../../2024302111239-kernel/kernel/proc.c)、[kernel/vm.c:vmalloc、vmmap](../../2024302111239-kernel/kernel/vm.c)、[kernel/riscv.h:PTE_R、PTE_W、PTE_X、PTE_U](../../2024302111239-kernel/kernel/riscv.h)）
+2. 装入进程时，内核分配物理页并建立三级页表，登记虚拟地址到物理页的对应关系，同时设置读、写、执行权限。（代码：[kernel/proc.c:proc_exec、load_elf、load_segment](../../2024302111239-kernel/kernel/proc.c)、[kernel/vm.c:vmalloc、vmmap](../../2024302111239-kernel/kernel/vm.c)、[kernel/riscv.h:PTE_R、PTE_W、PTE_X、PTE_U](../../2024302111239-kernel/kernel/riscv.h)）
 3. 程序访问内存时，CPU 按页表翻译地址并检查权限，非法访问会触发异常。（代码：[kernel/riscv.h:MAKE_SATP、PTE_R、PTE_W、PTE_X、PTE_U](../../2024302111239-kernel/kernel/riscv.h)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)）
-4. 如果分配或映射中途失败，内核撤销本次新增映射，回收本次占用的页和中间页表，保留原有地址空间。（代码：[kernel/vm.c:vmmap、mapfinish、vmalloc](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/proc.c:load_image、proc_sbrk](../../2024302111239-kernel/kernel/proc.c)）
+4. 如果分配或映射中途失败，内核撤销本次新增映射，回收本次占用的页和中间页表，保留原有地址空间。（代码：[kernel/vm.c:vmmap、mapfinish、vmalloc](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/proc.c:proc_exec、proc_sbrk](../../2024302111239-kernel/kernel/proc.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 

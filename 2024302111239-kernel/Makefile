@@ -8,7 +8,8 @@ QEMU = qemu-system-riscv64
 OBJS = kernel/entry.o kernel/start.o kernel/console.o kernel/printf.o kernel/main.o \
        kernel/kalloc.o kernel/vm.o kernel/proc.o kernel/swtch.o \
        kernel/trap.o kernel/kernelvec.o kernel/syscall.o kernel/spinlock.o \
-       kernel/trampoline_wrap.o kernel/userimg.o kernel/userlayout.o
+       kernel/trampoline_wrap.o kernel/string.o kernel/sleeplock.o kernel/bio.o \
+       kernel/log.o kernel/fs.o kernel/file.o kernel/sysfile.o kernel/crash.o kernel/virtio_disk.o
 
 kernel/kernel: $(OBJS) kernel/kernel.ld
 	$(LD) -T kernel/kernel.ld -o $@ $(OBJS)
@@ -45,7 +46,7 @@ UPROGS += zerocopy cowpair echo
 # 自编综合测试覆盖 COW 引用、参数边界、配额和终止。
 UPROGS += cowtest
 # 课程文件系统测试以 ELF 格式写入磁盘镜像，保留已有用户程序集合。
-UPROGS += fsstress cat crashtest
+UPROGS += fsstress cat crashtest fstest
 kernel/userimg.S: user-flat/badecall.bin user-flat/bufstorm.bin \
                   user-flat/inputcheck.bin user-flat/badptr.bin
 
@@ -77,6 +78,10 @@ OBJS += kernel/memtest.o
 kernel/kernel: kernel/memtest.o
 endif
 
+ifdef LAB6_SELFTEST
+CFLAGS += -DLAB6_SELFTEST
+endif
+
 clean: clean-lab3
 clean-lab3:
 	rm -f kernel/userlayout.S
@@ -86,7 +91,7 @@ HOSTCC ?= cc
 QEMUOPTS_FS = -global virtio-mmio.force-legacy=false \
               -drive file=fs.img,if=none,format=raw,id=x0 \
               -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
-QEMU += $(QEMUOPTS_FS)
+override QEMU += $(QEMUOPTS_FS)
 .PRECIOUS: user-flat/%.bin
 
 user/_%: user-flat/%.bin
@@ -100,6 +105,7 @@ fs.img: mkfs/mkfs $(patsubst %,user/_%,$(UPROGS))
 
 fsimg: fs.img
 qemu: fs.img
+kernel/kernel: fs.img
 
 clean: clean-lab6
 clean-lab6:

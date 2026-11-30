@@ -5,6 +5,7 @@
 #include "memlayout.h"
 #include "course_sid.h"
 #include "defs.h"
+#include "vmcore.h"
 #include "proc.h"
 
 /* 本实现对应当前学号的明文 Banner 协议，参数由 course_sid.h 唯一提供。
@@ -146,4 +147,47 @@ consolegetc(int block)
   c = input[input_read++ % LAB2_BUF_SIZE];
   release(&input_lock);
   return c;
+}
+
+/* 保留 Lab 2 字符流与退格语义，文件层已检查描述符和整个用户缓冲范围。 */
+int
+consoleread(uint64 dst, int count)
+{
+  struct proc *p = myproc();
+  int used = 0;
+  while (used < count) {
+    int c = consolegetc(1);
+    if (c < 0)
+      break;
+    if (count > 1 && (c == '\b' || c == '\x7f')) {
+      if (used > 0)
+        used--;
+      continue;
+    }
+    char ch = c;
+    if (copyout(p->pagetable, dst + used, &ch, 1) < 0)
+      return -1;
+    used++;
+    if (ch == '\n')
+      break;
+  }
+  return used;
+}
+
+/* 分小块读取用户内存再输出 UART，避免假定用户虚拟地址可以由内核直接访问。 */
+int
+consolewrite(uint64 src, int count)
+{
+  char buffer[128];
+  for (int used = 0; used < count;) {
+    int n = count - used;
+    if (n > sizeof(buffer))
+      n = sizeof(buffer);
+    if (copyin(myproc()->pagetable, buffer, src + used, n) < 0)
+      return -1;
+    for (int i = 0; i < n; i++)
+      consoleputc(buffer[i]);
+    used += n;
+  }
+  return count;
 }

@@ -8,6 +8,9 @@
 #include "defs.h"
 #include "proc.h"
 
+/* 课程断电驱动使用 SiFive 测试设备的固定 MMIO 页。 */
+#define TEST_DEVICE_PA 0x100000UL
+
 /* 有效 PTE 的 R/W/X 全为 0 表示下一级表，带访问位的是叶项；每表 512 项，每项覆盖范围随层级变化。
  * PTE_NEW 借用非叶项的 RSW 位 9 标记本次新表；叶项的同一位是多路 COW 共享标记，二者按层级区分。 */
 #define PTE_NEW (1UL << 9)
@@ -253,7 +256,7 @@ vmalloc(pagetable_t table, uint64 start, uint64 end, int flags)
   return 0;
 }
 
-/* 为 fork 建立只读共享映射：可写页变为 COW，原本只读的代码页保持只读，guard 空洞跳过。
+/* 为 fork 建立只读共享映射：可写页变为 COW，只读代码页保持只读，保护页单独分配。
  * 子表全部建立后才修改父表；中途失败先回滚子映射及引用，父表保持原样。 */
 int
 vmclone(pagetable_t dst, pagetable_t src, uint64 size)
@@ -264,8 +267,20 @@ vmclone(pagetable_t dst, pagetable_t src, uint64 size)
     pte_t *pte = walk(src, va, 0);
     if (pte == 0 || !(*pte & PTE_V))
       continue;
-    if (!(*pte & PTE_U) || !(*pte & LEAF_BITS))
+    if (!(*pte & LEAF_BITS))
       goto fail;
+    /* 栈保护页没有用户权限，子进程单独分配零页并保持同样的无用户权限。 */
+    if (!(*pte & PTE_U)) {
+      void *guard = kalloc();
+      if (!guard)
+        goto fail;
+      int flags = PTE_FLAGS(*pte) & ~(PTE_V | PTE_A | PTE_D);
+      if (vmmap(dst, va, (uint64)guard, PGSIZE, flags) < 0) {
+        kfree(guard);
+        goto fail;
+      }
+      continue;
+    }
     uint64 pa = PTE2PA(*pte);
     int flags = PTE_FLAGS(*pte) & ~(PTE_V | PTE_A | PTE_D);
     /* 原本可写的页面清 W、置 COW；已只读的代码页没有 COW 标记，非法写入仍会被拒绝。
@@ -507,6 +522,8 @@ vmkernel(void)
   if (vmmap(table, KERNBASE, KERNBASE, PHYSTOP - KERNBASE,
             PTE_R | PTE_W | PTE_X) < 0 ||
       vmmap(table, UART0, UART0, PGSIZE, PTE_R | PTE_W) < 0 ||
+      vmmap(table, VIRTIO0, VIRTIO0, PGSIZE, PTE_R | PTE_W) < 0 ||
+      vmmap(table, TEST_DEVICE_PA, TEST_DEVICE_PA, PGSIZE, PTE_R | PTE_W) < 0 ||
       vmmap(table, PLIC, PLIC, 0x400000, PTE_R | PTE_W) < 0 ||
       vmmap(table, TRAMPOLINE, tramp_pa, PGSIZE, PTE_R | PTE_X) < 0) {
     vmfree(table);

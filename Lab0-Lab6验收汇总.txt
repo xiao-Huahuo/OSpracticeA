@@ -13,7 +13,7 @@ Lab 0 以三张图验收，采用仓库根目录下的 `xv6-riscv/` 参考内核
 
 3. Shell 解析命令并调用 `fork`。`kfork` 复制用户内存和现场，在子进程 trapframe 中把返回值 `a0` 设为 0；父进程得到子 PID，然后进入 `wait → kwait` 等待。此图选取父进程已睡眠、子进程随后得到 CPU 的执行顺序；进程切换短暂持有 `p->lock`，调度器运行在自己的栈上。
 
-4. 子进程的 `runcmd` 调用 `exec("echo", ["echo", "hi"])`。`kexec` 从 ELF 建立新的用户页表与用户栈，把 `trapframe->epc` 改为用户入口 `start`、`sp` 改为新栈顶，再释放旧页表。子进程继续用原 PID、`parent` 和打开的文件描述符；返回 U 态后先运行 `start`，再由它调用 `echo.main`。
+4. 子进程的 `runcmd` 调用 `exec("echo", ["echo", "hi"])`。`kexec` 通过 `namei` 找到文件，再用 `readi → bread` 读取 ELF，缓存未命中时由 `virtio_disk_rw` 从磁盘取块。内核建立新的用户页表与用户栈，把 `trapframe->epc` 改为用户入口 `start`、`sp` 改为新栈顶，再释放旧页表。子进程继续用原 PID、`parent` 和打开的文件描述符；返回 U 态后先运行 `start`，再由它调用 `echo.main`。
 
 5. `echo.c` 对 `hi` 和换行分别调用一次 `write(1, ...)`。两次输出都沿 `sys_write → filewrite → consolewrite → uartwrite` 到 UART；`uartwrite` 用的是发送睡眠锁 `tx_lock`，这条输出路径没有持有控制台输入的自旋锁。echo 随后调用 `exit(0)`；`kexit` 关闭它的文件引用、将进程标为 `ZOMBIE` 并唤醒 Shell，`kwait` 回收子进程，Shell 回到下一次读命令。
 
@@ -163,10 +163,10 @@ python3 ../labs/lab1/test_lab1.py
 
 以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
-1. Shell 请求读取键盘时，CPU 记录返回位置并进入内核，跳板代码保存用户寄存器，切换到内核栈。（代码：[user/sh.c:main](../../2024302111239-kernel/user/sh.c)、[user/usys.pl:entry](../../2024302111239-kernel/user/usys.pl)、[kernel/trampoline.S:uservec](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/syscall.c:sys_read](../../2024302111239-kernel/kernel/syscall.c)）
+1. Shell 请求读取键盘时，CPU 记录返回位置并进入内核，跳板代码保存用户寄存器，切换到内核栈。（代码：[user/sh.c:main](../../2024302111239-kernel/user/sh.c)、[user/usys.pl:entry](../../2024302111239-kernel/user/usys.pl)、[kernel/trampoline.S:uservec](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/sysfile.c:sys_read](../../2024302111239-kernel/kernel/sysfile.c)）
 2. 如果输入缓冲区为空，内核让 Shell 睡眠，CPU 可以运行其他进程。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_sleep、scheduler](../../2024302111239-kernel/kernel/proc.c)）
 3. 按键到达后，串口产生中断，内核把字符放入环形缓冲区并唤醒 Shell。（代码：[kernel/trap.c:devintr](../../2024302111239-kernel/kernel/trap.c)、[kernel/console.c:uartintr](../../2024302111239-kernel/kernel/console.c)、[kernel/proc.c:proc_wakeup](../../2024302111239-kernel/kernel/proc.c)）
-4. Shell 再次运行时，内核把字符交给 Shell，恢复用户现场。Shell 收齐命令后启动相应程序。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/syscall.c:sys_read](../../2024302111239-kernel/kernel/syscall.c)、[kernel/trap.c:usertrapret](../../2024302111239-kernel/kernel/trap.c)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[user/sh.c:main](../../2024302111239-kernel/user/sh.c)）
+4. Shell 再次运行时，内核把字符交给 Shell，恢复用户现场。Shell 收齐命令后启动相应程序。（代码：[kernel/console.c:consolegetc](../../2024302111239-kernel/kernel/console.c)、[kernel/sysfile.c:sys_read](../../2024302111239-kernel/kernel/sysfile.c)、[kernel/trap.c:usertrapret](../../2024302111239-kernel/kernel/trap.c)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[user/sh.c:main](../../2024302111239-kernel/user/sh.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -178,7 +178,7 @@ python3 ../labs/lab1/test_lab1.py
 
 ### 第二题：个人输入缓冲区在哪里，改成 8 字节会出现什么？
 
-涉及文件：`kernel/course_sid.h`、`kernel/console.c`、`kernel/trap.c`、`kernel/proc.c`、`kernel/syscall.c`。
+涉及文件：`kernel/course_sid.h`、`kernel/console.c`、`kernel/trap.c`、`kernel/proc.c`、`kernel/syscall.c`、`kernel/sysfile.c`、`kernel/file.c`。
 
 基本回答：`course_sid.h` 指定 128 字节的环形输入缓冲和逐字符唤醒方式。若容量改为 8 字节，在已有 8 字节尚未读走时，第 9 个字符会因缓冲已满而丢弃，连续输入就会缺字。
 
@@ -232,9 +232,9 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
 
 1. 内核先把物理内存按 4 KB 分页，用位图记录哪些页可用，分配顺序和额度由学号参数确定。（代码：[kernel/kalloc.c:kinit、select_page、kalloc](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/course_sid.h:LAB3_ALLOC_ORDER、LAB3_MEMCAP_DELTA](../../2024302111239-kernel/kernel/course_sid.h)）
-2. 装入进程时，内核分配物理页并建立三级页表，登记虚拟地址到物理页的对应关系，同时设置读、写、执行权限。（代码：[kernel/proc.c:load_image](../../2024302111239-kernel/kernel/proc.c)、[kernel/vm.c:vmalloc、vmmap](../../2024302111239-kernel/kernel/vm.c)、[kernel/riscv.h:PTE_R、PTE_W、PTE_X、PTE_U](../../2024302111239-kernel/kernel/riscv.h)）
+2. 装入进程时，内核分配物理页并建立三级页表，登记虚拟地址到物理页的对应关系，同时设置读、写、执行权限。（代码：[kernel/proc.c:proc_exec、load_elf、load_segment](../../2024302111239-kernel/kernel/proc.c)、[kernel/vm.c:vmalloc、vmmap](../../2024302111239-kernel/kernel/vm.c)、[kernel/riscv.h:PTE_R、PTE_W、PTE_X、PTE_U](../../2024302111239-kernel/kernel/riscv.h)）
 3. 程序访问内存时，CPU 按页表翻译地址并检查权限，非法访问会触发异常。（代码：[kernel/riscv.h:MAKE_SATP、PTE_R、PTE_W、PTE_X、PTE_U](../../2024302111239-kernel/kernel/riscv.h)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)、[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)）
-4. 如果分配或映射中途失败，内核撤销本次新增映射，回收本次占用的页和中间页表，保留原有地址空间。（代码：[kernel/vm.c:vmmap、mapfinish、vmalloc](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/proc.c:load_image、proc_sbrk](../../2024302111239-kernel/kernel/proc.c)）
+4. 如果分配或映射中途失败，内核撤销本次新增映射，回收本次占用的页和中间页表，保留原有地址空间。（代码：[kernel/vm.c:vmmap、mapfinish、vmalloc](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/proc.c:proc_exec、proc_sbrk](../../2024302111239-kernel/kernel/proc.c)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
 
@@ -365,7 +365,7 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 
 1. 创建子进程时，内核先建立共享页表映射，再把父子可写页设为只读并标记写时复制，同时增加物理页引用数。（代码：[kernel/proc.c:proc_fork](../../2024302111239-kernel/kernel/proc.c)、[kernel/vm.c:vmclone](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kref_inc](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/vmcore.h:PTE_COW](../../2024302111239-kernel/kernel/vmcore.h)）
 2. 进程写共享页触发缺页后，内核检查地址与权限。多份引用时复制物理页，单份引用时原地恢复写权限，随后刷新地址翻译缓存。（代码：[kernel/trap.c:usertrap](../../2024302111239-kernel/kernel/trap.c)、[kernel/vm.c:cow_alloc](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kref_get、kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/riscv.h:sfence_vma](../../2024302111239-kernel/kernel/riscv.h)）
-3. 内核向用户缓冲写数据时先处理写时复制页。进程退出或解除映射时递减引用数，归零后才回收物理页。（代码：[kernel/syscall.c:sys_read、sys_wait](../../2024302111239-kernel/kernel/syscall.c)、[kernel/vm.c:vmcheck、copyout、vmunmap](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/proc.c:freeproc](../../2024302111239-kernel/kernel/proc.c)）
+3. 内核向用户缓冲写数据时先处理写时复制页。进程退出或解除映射时递减引用数，归零后才回收物理页。（代码：[kernel/sysfile.c:sys_read](../../2024302111239-kernel/kernel/sysfile.c)、[kernel/syscall.c:sys_wait](../../2024302111239-kernel/kernel/syscall.c)、[kernel/vm.c:vmcheck、copyout、vmunmap](../../2024302111239-kernel/kernel/vm.c)、[kernel/kalloc.c:kfree](../../2024302111239-kernel/kernel/kalloc.c)、[kernel/proc.c:freeproc](../../2024302111239-kernel/kernel/proc.c)）
 4. 执行新程序时，内核先提取参数，再把字符串和对齐的指针数组写入新用户栈，全部完成后切换地址空间并传入参数数量。（代码：[kernel/syscall.c:sys_exec](../../2024302111239-kernel/kernel/syscall.c)、[kernel/proc.c:build_user_stack、proc_exec](../../2024302111239-kernel/kernel/proc.c)、[kernel/trampoline.S:userret](../../2024302111239-kernel/kernel/trampoline.S)）
 
 ## 三个问题（文件路径相对于 `2024302111239-kernel/`）
@@ -387,3 +387,76 @@ make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
 涉及文件：`kernel/kalloc.c`、`kernel/spinlock.c`、`kernel/spinlock.h`、`kernel/vm.c`。
 
 基本回答：引用数为 1 时，核心 A 先读取 1 准备为新映射增加引用，核心 B 同时读取 1 并减到 0。若 B 先把页回收到空闲池，A 的新映射仍指向该页，就会发生释放后使用。`kmem.lock` 保护引用数与空闲位图，多核还需保护映射建立和引用交接，本项目目前只验证单核。
+
+===== labs/lab6/lab6验收.md =====
+# Lab 6 验收
+
+## 终端操作与输入
+
+```text
+cd 2024302111239-kernel
+make clean
+make CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy qemu
+sh> echo hi
+sh> fsstress
+sh> fstest
+sh> crashtest 2
+sh> cat crashfile
+sh> crashtest 3
+sh> cat crashfile
+sh> zerocopy
+sh> cowpair
+sh> memcap
+Ctrl+A, x
+python3 ../labs/lab6/test_lab6.py
+python3 ../labs/lab5/test_lab5.py
+python3 ../labs/lab4/test_lab4.py
+python3 ../labs/lab3/test_lab3.py
+python3 ../labs/lab2/test_lab2.py
+python3 ../labs/lab1/test_lab1.py
+python3 ../labs/lab3/test_lab3.py --uart
+make clean
+make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy LAB6_SELFTEST=1
+python3 ../labs/lab6/test_lab6.py --selftest
+make clean
+make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy LAB3_SELFTEST=1
+python3 ../labs/lab3/test_lab3.py --selftest
+make clean
+make -j4 CC=riscv64-elf-gcc LD=riscv64-elf-ld OBJCOPY=riscv64-elf-objcopy
+```
+
+## 目的与机理
+
+### 实验目的
+
+实现磁盘文件系统，让文件持久保存，让程序从磁盘启动，并在断电后恢复已提交的修改。
+
+### 具体机理
+
+以下代码位置以仓库根目录中的 `2024302111239-kernel/` 为基准。
+
+1. 构建时，`mkfs` 按学号参数生成磁盘镜像，QEMU 把镜像接入虚拟磁盘，内核启动时接通设备寄存器和磁盘中断。（代码：[Makefile](../../2024302111239-kernel/Makefile)，[mkfs/mkfs.c](../../2024302111239-kernel/mkfs/mkfs.c)，[kernel/vm.c:vmkernel](../../2024302111239-kernel/kernel/vm.c)，[kernel/trap.c:devintr](../../2024302111239-kernel/kernel/trap.c)）
+2. 首个进程启动后读取超级块并恢复已提交日志，再查找磁盘上的 Shell，按 ELF 程序段装配用户页表与参数栈。（代码：[kernel/proc.c:forkret / proc_exec](../../2024302111239-kernel/kernel/proc.c)，[kernel/fs.c:fsinit / namei](../../2024302111239-kernel/kernel/fs.c)，[kernel/log.c:recover_from_log](../../2024302111239-kernel/kernel/log.c)）
+3. 用户访问文件时，内核逐级查找目录，再通过 inode 的直接块或一级间接块定位内容，块缓存按访问频次保留数据。（代码：[kernel/sysfile.c:sys_open](../../2024302111239-kernel/kernel/sysfile.c)，[kernel/fs.c:namex / bmap / readi / writei](../../2024302111239-kernel/kernel/fs.c)，[kernel/bio.c:bget / bread](../../2024302111239-kernel/kernel/bio.c)）
+4. 修改文件时，内核先固定被修改的缓存块并写入日志，提交头落盘后再写回原位置。重启时，内核依据日志头决定是否重放。（代码：[kernel/log.c:begin_op / log_write / commit / recover_from_log](../../2024302111239-kernel/kernel/log.c)，[kernel/bio.c:bpin / bunpin](../../2024302111239-kernel/kernel/bio.c)）
+5. 删除文件名时，内核先减少硬链接数，已经打开的文件继续保留 inode，最后一个引用关闭后才回收数据块。（代码：[kernel/sysfile.c:sys_unlink](../../2024302111239-kernel/kernel/sysfile.c)，[kernel/file.c:fileclose](../../2024302111239-kernel/kernel/file.c)，[kernel/fs.c:iput / itrunc](../../2024302111239-kernel/kernel/fs.c)）
+
+## 三个问题（文件路径相对于 `2024302111239-kernel/`）
+
+### 第一题：块缓存如何保持磁盘块唯一，并按 LFU 选择淘汰对象？
+
+涉及文件：`kernel/bio.c`，`kernel/buf.h`，`kernel/sleeplock.c`，`kernel/spinlock.c`，`kernel/virtio_disk.c`，`kernel/course_sid.h`。
+
+基本回答：全局自旋锁保护块号与引用数，并记录访问频次，同一块命中时先增加引用，再释放自旋锁并取得块的睡眠锁。未命中时从引用数为零的槽位中选择访问次数最少者，次数相同时选择最早装入者。脏块先按旧块号写盘，写盘期间允许其他进程运行，之后重新检查目标块是否已经装入。
+
+### 第二题：日志在哪里提交，缓存槽位又如何与事务配合？
+
+涉及文件：`kernel/log.c`，`kernel/bio.c`，`kernel/buf.h`，`kernel/file.c`，`kernel/fs.h`，`kernel/course_sid.h`，`kernel/crash.c`。
+
+基本回答：事务先写日志数据，再写入非零日志头，日志头落盘就是提交点，随后写回原位并清空日志头。同一块的多次修改共用一项日志，`bpin` 固定未提交块，避免提前写回原位。当前有 15 个缓存槽位和 31 个日志数据块，准入上限设为 12 个固定块，为读取和提交保留 3 个槽位。
+
+### 第三题：一级间接块如何扩展文件，删除打开的文件后何时回收？
+
+涉及文件：`kernel/fs.h`，`kernel/fs.c`，`kernel/file.h`，`kernel/file.c`，`kernel/sysfile.c`，`kernel/proc.c`。
+
+基本回答：inode 的前 12 项直接指向数据块，第 13 项指向保存 256 个数据块地址的一级间接块，单个文件最多容纳 268 KB。删除目录项后硬链接数减少，打开文件仍持有 inode 引用，最后一次关闭且链接数为零时，内核先释放直接数据块，再释放间接数据块和索引块，最后回收 inode。

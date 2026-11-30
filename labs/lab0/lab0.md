@@ -12,7 +12,7 @@ Lab 0 以三张图验收，采用仓库根目录下的 `xv6-riscv/` 参考内核
 
 3. Shell 解析命令并调用 `fork`。`kfork` 复制用户内存和现场，在子进程 trapframe 中把返回值 `a0` 设为 0；父进程得到子 PID，然后进入 `wait → kwait` 等待。此图选取父进程已睡眠、子进程随后得到 CPU 的执行顺序；进程切换短暂持有 `p->lock`，调度器运行在自己的栈上。
 
-4. 子进程的 `runcmd` 调用 `exec("echo", ["echo", "hi"])`。`kexec` 从 ELF 建立新的用户页表与用户栈，把 `trapframe->epc` 改为用户入口 `start`、`sp` 改为新栈顶，再释放旧页表。子进程继续用原 PID、`parent` 和打开的文件描述符；返回 U 态后先运行 `start`，再由它调用 `echo.main`。
+4. 子进程的 `runcmd` 调用 `exec("echo", ["echo", "hi"])`。`kexec` 通过 `namei` 找到文件，再用 `readi → bread` 读取 ELF，缓存未命中时由 `virtio_disk_rw` 从磁盘取块。内核建立新的用户页表与用户栈，把 `trapframe->epc` 改为用户入口 `start`、`sp` 改为新栈顶，再释放旧页表。子进程继续用原 PID、`parent` 和打开的文件描述符；返回 U 态后先运行 `start`，再由它调用 `echo.main`。
 
 5. `echo.c` 对 `hi` 和换行分别调用一次 `write(1, ...)`。两次输出都沿 `sys_write → filewrite → consolewrite → uartwrite` 到 UART；`uartwrite` 用的是发送睡眠锁 `tx_lock`，这条输出路径没有持有控制台输入的自旋锁。echo 随后调用 `exit(0)`；`kexit` 关闭它的文件引用、将进程标为 `ZOMBIE` 并唤醒 Shell，`kwait` 回收子进程，Shell 回到下一次读命令。
 

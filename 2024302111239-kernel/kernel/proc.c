@@ -7,6 +7,9 @@
 #include "defs.h"
 #include "vmcore.h"
 #include "proc.h"
+#include "fs.h"
+#include "file.h"
+#include "elf.h"
 
 /* 固定进程表中每个槽独立持锁；CPU 结构保存调度器现场，当前进程仅由本 CPU 维护。
  * wait_lock 串行化 parent/ZOMBIE 交接，pid_lock 保护编号；首个 sh 接管孤儿进程。 */
@@ -22,20 +25,6 @@ static int dump_pending;
  * 条件不满足会形成非法数组长度，直接阻止编译，避免等到运行时才出现难定位的现场损坏。 */
 typedef char trapframe_a0_offset[__builtin_offsetof(struct trapframe, a0) == 112 ? 1 : -1];
 typedef char trapframe_t6_offset[__builtin_offsetof(struct trapframe, t6) == 280 ? 1 : -1];
-
-extern uint64 _uprog_table[];
-
-/* 比较内核中已取得的程序名，允许 Shell 输入保留末尾换行或回车，但要求实际名字完整匹配。
- * 仅把终止符视为结束，避免把 hiExtra 错认成 hi；原命令缓冲保持原样。 */
-static int
-same_name(const char *name, const char *program)
-{
-  while (*name && *name != '\n' && *name != '\r' && *program) {
-    if (*name++ != *program++)
-      return 0;
-  }
-  return (*name == 0 || *name == '\n' || *name == '\r') && *program == 0;
-}
 
 /* 先按用户区大小解除低地址映射并归还叶子页，再销毁根与中间表，guard 空洞由 vmunmap 跳过。
  * 高地址 trapframe 的物理页由进程单独释放，公共跳板始终保留，避免把共享或特殊页面重复回收。 */
@@ -79,8 +68,44 @@ freeproc(struct proc *p)
 static void
 forkret(void)
 {
-  /* 首次切入没有走过 sched 的返回半程，须由这里释放调度器跨 swtch 交来的进程锁。 */
-  release(&myproc()->lock);
+  struct proc *p = myproc();
+  release(&p->lock);
+  if (p == initproc) {
+    /* 此时已有进程上下文和中断，磁盘读取可以安全睡眠并由完成中断唤醒。 */
+    intr_on();
+#ifdef LAB6_SELFTEST
+    bio_selftest();
+#endif
+    fsinit(ROOTDEV);
+#ifdef LAB6_SELFTEST
+    log_selftest();
+#endif
+    p->cwd = namei("/");
+    struct file *input = filealloc();
+    struct file *output = filealloc();
+    if (!p->cwd || !input || !output)
+      panic("init: file setup");
+    input->type = FD_DEVICE;
+    input->major = CONSOLE;
+    input->readable = 1;
+    input->writable = 0;
+    input->ip = 0;
+    output->type = FD_DEVICE;
+    output->major = CONSOLE;
+    output->readable = 0;
+    output->writable = 1;
+    output->ip = 0;
+    p->ofile[0] = input;
+    p->ofile[1] = output;
+    p->ofile[2] = filedup(output);
+#ifdef LAB3_SELFTEST
+    memtest();
+#endif
+    char *argv[] = {"sh", 0};
+    if (proc_exec(p, "/sh", argv, 1) < 0)
+      panic("init: exec /sh");
+    dump_pagetable(p->pagetable);
+  }
   usertrapret();
 }
 
@@ -115,6 +140,9 @@ allocproc(void)
   p->sz = p->heap_start = 0;
   p->cpu_ticks = p->last_slice_ticks = p->wait_ticks = 0;
   p->cow_copies = 0;
+  p->cwd = 0;
+  for (int i = 0; i < NOFILE; i++)
+    p->ofile[i] = 0;
   p->tickets = 7 + COURSE_SID % 13;
   p->base_priority = p->priority = 1;
   for (uint64 i = 0; i < sizeof(p->context); i++)
@@ -137,73 +165,57 @@ fail:
   return 0;
 }
 
-/* 并列表保存 ELF 真实入口、可写数据边界和含 BSS 的总大小，以 image 地址关联原课程程序表。
- * 这样原 _uprog_table 的起止地址/名字 ABI 保持原样，同时平铺镜像也能获得正确段权限。 */
-struct image_layout {
-  const uchar *image;
-  uint64 entry, data, size;
-};
-extern const struct image_layout _uprog_layout[];
-
-/* 先按名字查原内嵌表，再按镜像起始地址关联 ELF 布局，bytes 返回二进制实际占用长度。
- * 原表的每项后面紧跟镜像数据，下一项在本镜像 end 向上 8 字节对齐处，不能直接对 entry 加一。 */
-static const struct image_layout *
-find_image(const char *name, uint64 *bytes)
+/* 每个 ELF 段写入已经映射的物理页，代码页即使为只读也能由内核装载。 */
+static int
+load_segment(pagetable_t table, struct inode *ip, struct proghdr *ph)
 {
-  uint64 *entry = _uprog_table;
-  while (entry[0]) {
-    if (same_name(name, (char *)(entry + 2))) {
-      *bytes = entry[1] - entry[0];
-      for (const struct image_layout *m = _uprog_layout; m->image; m++)
-        if ((uint64)m->image == entry[0])
-          return m;
-      return 0;
-    }
-    entry = (uint64 *)((entry[1] + 7) & ~7UL);
+  for (uint64 off = 0; off < ph->filesz;) {
+    uint64 va = ph->vaddr + off;
+    pte_t *pte = vmwalk(table, va);
+    if (!pte || !(*pte & PTE_V))
+      return -1;
+    uint64 count = ph->filesz - off;
+    if (count > PGSIZE)
+      count = PGSIZE;
+    if (readi(ip, 0, PTE2PA(*pte), ph->off + off, count) != count)
+      return -1;
+    off += count;
   }
   return 0;
 }
 
-/* 在临时新页表中装配映像：代码/只读数据 RX，数据/BSS RW，之后留 guard 空洞，再放 RW 用户栈。
- * heap 返回栈顶之后的初始堆边界；成功交出完整新根表，失败销毁临时资源，原进程空间尚未改变。 */
-static pagetable_t
-load_image(struct proc *p, const struct image_layout *image, uint64 bytes,
-           uint64 *heap)
+/* 顺序核对 ELF 程序段并记录已映射的大小，调用者据此回收任意失败阶段的页面。 */
+static int
+load_elf(pagetable_t table, struct inode *ip, struct elfhdr *elf, uint64 *size)
 {
-  /* 映像总大小先按页取整，再跨过 LAB3_GUARD_PAGES 个未映射页作为保护区，之后才是用户栈。
-   * BSS 计入 image->size，而文件实际字节数由 bytes 给出；两者不同部分依赖新页清零形成零初值。 */
-  uint64 stack = PGROUNDUP(image->size) + LAB3_GUARD_PAGES * PGSIZE;
-  pagetable_t table = vmuser((uint64)p->trapframe);
-
-  *heap = stack + USERSTACK * PGSIZE;
-  if (!table)
-    return 0;
-  for (uint64 va = 0; va < image->size; va += PGSIZE) {
-    uchar *page = kalloc();
-    if (!page)
-      goto fail;
-    /* 每页最多复制实际镜像剩余字节，目标是刚取得、尚未发布的内核物理页。
-     * 写入完成后再建立 RX 或 RW 用户映射，装载代码无需绕过运行期 copyout 的写权限检查。 */
-    uint64 n = va < bytes ? bytes - va : 0;
-    if (n > PGSIZE)
-      n = PGSIZE;
-
-    for (uint64 i = 0; i < n; i++)
-      page[i] = image->image[va + i];
-    int flags = PTE_U | PTE_R | (va < image->data ? PTE_X : PTE_W);
-    if (vmmap(table, va, (uint64)page, PGSIZE, flags) < 0) {
-      kfree(page);
-      goto fail;
-    }
+  for (uint i = 0; i < elf->phnum; i++) {
+    struct proghdr ph;
+    uint64 off = elf->phoff + i * sizeof(ph);
+    if (readi(ip, 0, (uint64)&ph, off, sizeof(ph)) != sizeof(ph))
+      return -1;
+    if (ph.type != ELF_PROG_LOAD || ph.memsz == 0)
+      continue;
+    uint64 limit = TRAPFRAME - (LAB3_GUARD_PAGES + USERSTACK) * PGSIZE;
+    if (ph.memsz < ph.filesz || ph.vaddr % PGSIZE || ph.vaddr < PGROUNDUP(*size) ||
+        ph.vaddr >= limit || ph.memsz > limit - ph.vaddr ||
+        ph.off > ip->size || ph.filesz > ip->size - ph.off)
+      return -1;
+    int flags = PTE_U;
+    if (ph.flags & ELF_PROG_FLAG_READ)
+      flags |= PTE_R;
+    if (ph.flags & ELF_PROG_FLAG_WRITE)
+      flags |= PTE_R | PTE_W;
+    if (ph.flags & ELF_PROG_FLAG_EXEC)
+      flags |= PTE_X;
+    if (!(flags & (PTE_R | PTE_X)) ||
+        vmalloc(table, *size, ph.vaddr + ph.memsz, flags) < 0)
+      return -1;
+    *size = ph.vaddr + ph.memsz;
+    if (load_segment(table, ip, &ph) < 0)
+      return -1;
   }
-  /* 栈即时申请为可读写用户页，guard 区保持无映射且不占物理页。
-   * 无论映像还是栈阶段失败，统一释放本次临时用户区和页表，trapframe 的物理所有权仍归进程。 */
-  if (vmalloc(table, stack, *heap, PTE_U | PTE_R | PTE_W) < 0)
-    goto fail;
-  return table;
-fail:
-  free_user_pages(table, *heap);
-  return 0;
+  pte_t *entry = elf->entry < *size ? vmwalk(table, elf->entry) : 0;
+  return entry && (*entry & PTE_V) && (*entry & PTE_X) ? 0 : -1;
 }
 
 /* 从栈顶向下放置参数字符串和以零结尾的指针数组；每个字符串及最终 argv 地址按 16 字节对齐。
@@ -238,39 +250,69 @@ build_user_stack(pagetable_t table, uint64 top, char *const *argv, int argc,
   return 0;
 }
 
-/* exec 替换当前程序而保留进程身份：先建立新页表和参数栈，再一次性交换根表与用户现场。
- * 所有申请在提交前完成；失败时旧空间继续有效，成功返回 argc 供系统调用分发写入 a0。 */
+/* 磁盘 ELF 先加载到临时页表，文件、事务、页表和用户栈全部就绪后才替换旧映像。 */
 int
 proc_exec(struct proc *p, const char *name, char *const *argv, int argc)
 {
-  uint64 bytes, heap, sp;
-  const struct image_layout *image = find_image(name, &bytes);
-  if (!image || bytes > image->size || image->entry >= image->data ||
-      image->data & (PGSIZE - 1) || image->size >= TRAPFRAME -
-      (LAB3_GUARD_PAGES + USERSTACK + 1UL) * PGSIZE)
-    return -1;
-  pagetable_t next = load_image(p, image, bytes, &heap);
-  if (!next)
-    return -1;
-  if (build_user_stack(next, heap, argv, argc, &sp) < 0) {
-    free_user_pages(next, heap);
+  struct inode *ip = 0;
+  pagetable_t next = 0;
+  uint64 size = 0, heap, sp;
+  struct elfhdr elf;
+  begin_op();
+  ip = namei((char *)name);
+  if (!ip) {
+    end_op();
     return -1;
   }
+  ilock(ip);
+  if (readi(ip, 0, (uint64)&elf, 0, sizeof(elf)) != sizeof(elf) ||
+      elf.magic != ELF_MAGIC || elf.phentsize != sizeof(struct proghdr) ||
+      elf.phoff > ip->size ||
+      (uint64)elf.phnum * sizeof(struct proghdr) > ip->size - elf.phoff)
+    goto bad;
+  next = vmuser((uint64)p->trapframe);
+  if (!next)
+    goto bad;
 
-  /* 从这里开始提交新映像，清空旧寄存器并安装 ELF 入口、argc 和 argv。
-   * 用户返回前 usertrapret 会重填内核页表/栈/陷入入口；旧页表已处于非活动状态，可在提交后回收。 */
+  if (load_elf(next, ip, &elf, &size) < 0)
+    goto bad;
+  iunlockput(ip);
+  end_op();
+  ip = 0;
+
+  /* 保护页映射为无用户权限，随后分配用户栈并沿用 Lab 5 的参数与 16 字节对齐规则。 */
+  uint64 guard = PGROUNDUP(size);
+  uint64 stack = guard + LAB3_GUARD_PAGES * PGSIZE;
+  heap = stack + USERSTACK * PGSIZE;
+  if (vmalloc(next, guard, stack, PTE_R | PTE_W) < 0)
+    goto bad;
+  size = stack;
+  if (vmalloc(next, stack, heap, PTE_U | PTE_R | PTE_W) < 0)
+    goto bad;
+  size = heap;
+  if (build_user_stack(next, heap, argv, argc, &sp) < 0)
+    goto bad;
+
+  /* 发布新页表与入口后释放旧空间，失败分支始终保持旧进程现场。 */
   pagetable_t old = p->pagetable;
   uint64 oldsize = p->sz;
   p->pagetable = next;
   p->sz = p->heap_start = heap;
-  for (uint64 i = 0; i < sizeof(*p->trapframe); i++)
-    ((char *)p->trapframe)[i] = 0;
-  p->trapframe->epc = image->entry;
+  memset(p->trapframe, 0, sizeof(*p->trapframe));
+  p->trapframe->epc = elf.entry;
   p->trapframe->sp = sp;
   p->trapframe->a0 = argc;
   p->trapframe->a1 = sp;
   free_user_pages(old, oldsize);
   return argc;
+bad:
+  if (next)
+    free_user_pages(next, size);
+  if (ip) {
+    iunlockput(ip);
+    end_op();
+  }
+  return -1;
 }
 
 /* 调整进程堆的字节边界：正数即时分配，负数回收完整多余页，零返回当前边界；成功返回旧边界。
@@ -354,13 +396,12 @@ procinit(void)
   for (int i = 0; i < NCPU; i++)
     cpus[i].rr_cursor = -1;
   struct proc *init = allocproc();
-  if (init == 0 || proc_exec(init, "sh", 0, 0) < 0) {
+  if (init == 0) {
     kprintf("lab2: shell init failed\n");
     for (;;)
       ;
   }
   initproc = init;
-  dump_pagetable(init->pagetable);
   acquire(&init->lock);
   init->state = RUNNABLE;
   release(&init->lock);
@@ -449,13 +490,13 @@ proc_yield(void)
 
 /* 调用方持有条件锁进入；先取得进程锁再释放条件锁，消除检查与休眠之间的丢失唤醒窗口。
  * 醒来后恢复原条件锁，调用方还需重新检查条件，不能把一次唤醒当成条件已成立。 */
-void
-proc_sleep(void *chan, struct spinlock *condition)
+static void
+sleep_on(void *chan, struct spinlock *condition, int interruptible)
 {
   struct proc *p = myproc();
   acquire(&p->lock);
   /* 终止请求若先于睡眠登记到达，保留条件锁直接返回，让调用方重新检查终止标志。 */
-  if (p->killed) {
+  if (interruptible && p->killed) {
     release(&p->lock);
     return;
   }
@@ -466,6 +507,25 @@ proc_sleep(void *chan, struct spinlock *condition)
   p->chan = 0;
   release(&p->lock);
   acquire(condition);
+}
+
+/* 串口与等待子进程允许终止请求打断，磁盘 I/O 和锁交接必须等条件成立后才能退出。 */
+void
+proc_sleep(void *chan, struct spinlock *condition)
+{
+  sleep_on(chan, condition, 1);
+}
+
+void
+sleep(void *chan, struct spinlock *condition)
+{
+  sleep_on(chan, condition, 0);
+}
+
+void
+wakeup(void *chan)
+{
+  proc_wakeup(chan);
 }
 
 /* 唤醒者持目标进程锁修改状态；跳过当前进程，避免退出路径已持自身锁时再次递归获取。
@@ -614,6 +674,12 @@ proc_fork(void)
    * 复制得到的 kernel_sp 等跳板字段由子首次 usertrapret 重写，避免下一次陷入误用父栈。 */
   *child->trapframe = *parent->trapframe;
   child->trapframe->a0 = 0;
+  /* 文件描述符共享打开文件及偏移，工作目录独立增加 inode 引用。 */
+  for (int i = 0; i < NOFILE; i++)
+    if (parent->ofile[i])
+      child->ofile[i] = filedup(parent->ofile[i]);
+  if (parent->cwd)
+    child->cwd = idup(parent->cwd);
   child->tickets = parent->tickets;
   child->base_priority = child->priority = parent->base_priority;
   /* 父子关系先受 wait_lock 保护，再在子进程锁下发布 RUNNABLE；父进程 wait 不会漏看新子进程。
@@ -683,6 +749,20 @@ void
 proc_exit(int status)
 {
   struct proc *p = myproc();
+  /* 关闭文件和工作目录可能等待磁盘，必须在取得进程关系自旋锁前完成。 */
+  for (int i = 0; i < NOFILE; i++) {
+    if (p->ofile[i]) {
+      struct file *f = p->ofile[i];
+      p->ofile[i] = 0;
+      fileclose(f);
+    }
+  }
+  if (p->cwd) {
+    begin_op();
+    iput(p->cwd);
+    end_op();
+    p->cwd = 0;
+  }
   int wake_init = 0;
   acquire(&wait_lock);
   for (int i = 0; i < NPROC; i++) {

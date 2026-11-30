@@ -32,6 +32,8 @@ struct context {
 /* 调度器使用自己的 context 和栈；noff/intena 记住锁嵌套与切换前的中断状态。
  * rr_cursor 令同优先级进程从上次选中者之后扫描，避免低槽位反复抢占。 */
 struct proc;
+struct file;
+struct inode;
 struct cpu {
   struct context context;
   struct proc *proc;
@@ -50,10 +52,13 @@ struct proc {
   struct trapframe *trapframe;
   void *kstack;
 
-  /* sz 是当前用户区的字节边界，允许包含 guard 空洞；heap_start 是 sbrk 收缩时保护栈的下界。
+  /* sz 是当前用户区的字节边界，可包含无用户权限的保护页；heap_start 是 sbrk 收缩时保护栈的下界。
    * exec 建立这两个值，fork 继承，sbrk 只改 sz，freeproc 清零；均由进程内核路径维护。 */
   uint64 sz, heap_start;
   struct context context;
+  /* 文件表项在 fork 时共享引用，cwd 在创建时复制引用，exit 成对归还。 */
+  struct file *ofile[NOFILE];
+  struct inode *cwd;
   /* 每次用户态时钟中断累加 cpu_ticks，当前连续片长从调度器切入时重新计数。
    * setickets 保留用户设置，ID 9 把 1 解释为低优先级、较大值解释为高优先级。 */
   int cpu_ticks, last_slice_ticks, tickets;

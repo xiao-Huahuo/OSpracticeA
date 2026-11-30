@@ -12,9 +12,10 @@
 | Lab 3 | 物理页配额、Sv39 回滚、段权限、保护页、受控拷贝与 EAGER sbrk 完成；v2 预置修复已接入，官方测试与失败自测通过 |
 | Lab 4 | V3 说明书与 v2 包已归档；每进程锁、时钟抢占、休眠唤醒、四个系统调用及 ID 9 两级优先级和 8 tick 老化已完成 |
 | Lab 5 | V3 说明书与 v2 包已归档；写时复制、物理页引用计数、参数栈和 `pmc` 观测已完成 |
-| 最近验证 | Lab 5 课程与综合测试、Lab 1～4 回归、内存耗尽自测及课程串口测试通过 |
+| Lab 6 | V3 说明书与 v2 包已归档；LFU 块缓存、写前日志、文件系统和磁盘 ELF 加载已完成 |
+| 最近验证 | Lab 6 六阶段断电恢复、文件系统自测与 Lab 1～5 回归通过 |
 | 运行环境 | Apple Silicon macOS，QEMU 11.1.1，Homebrew RISC-V ELF 工具链 |
-| 下一步 | 按 Lab 5 验收文档现场演示并提交课程包 |
+| 下一步 | 按 Lab 6 验收文档现场演示并提交课程包 |
 
 ## 构建与启动
 
@@ -33,8 +34,8 @@ QEMU 启动后，按 `Control+A`，松开后再按小写 `x` 退出。异常日�
 ```text
 OSpracticeA/
 ├── README.md                         # 项目说明
-├── Lab0-Lab5验收汇总.txt             # Lab 0～5 六份验收资料的原文汇总
-├── Lab0-Lab5验收汇总.pdf             # 六份 Markdown 排版生成的 A4 PDF
+├── Lab0-Lab6验收汇总.txt             # Lab 0～6 七份验收资料的原文汇总
+├── Lab0-Lab6验收汇总.pdf             # 七份 Markdown 排版生成的 A4 PDF
 ├── .gitignore                       # Git 忽略规则
 ├── .vscode/                         # 当前项目的 VS Code 设置
 │   └── settings.json                # PlantUML 本地 Java 与实时预览配置
@@ -58,7 +59,8 @@ OSpracticeA/
 │   │   ├── 2026-09-28.md             # Lab 2 验收与 Lab 0 图纸重画
 │   │   ├── 2026-10-19.md             # 资料归档、Lab 3 实现与验收记录
 │   │   ├── 2026-10-26.md             # 验收整理、Lab 3 v2 修复与 Lab 4 实现
-│   │   └── 2026-11-09.md             # 验收说明调整与 Lab 5 实现
+│   │   ├── 2026-11-09.md             # 验收说明调整与 Lab 5 实现
+│   │   └── 2026-11-30.md             # Lab 6 实现、回归与验收资料
 │   └── 原始包/                       # 原始代码和课程材料的压缩备份
 │       ├── Archive.zip
 │       ├── os-course-labs.zip
@@ -68,7 +70,7 @@ OSpracticeA/
 │   ├── README                        # 当前内核目录树、稳定接口和运行方法
 │   ├── Makefile                      # 构建和 QEMU 启动入口
 │   ├── Makefile.upgrade              # Lab 2 用户程序内嵌规则，课程赠送件
-│   ├── build_user.py                 # 用户 ELF 布局元数据与课程测试辅助链接
+│   ├── build_user.py                 # 用户 ELF 构建与课程测试辅助链接
 │   ├── dump_pagetable-ABI.md          # Lab 3 页表输出规范，课程赠送件
 │   ├── dump-callpoint-ABI.md          # Lab 3 页表重放接入说明，课程赠送件
 │   ├── check_expect.py               # Banner 输出格式自检
@@ -76,6 +78,8 @@ OSpracticeA/
 │   ├── 我的参数.txt                   # 学号派生的各实验参数
 │   ├── 个人理解.md                    # 启动过程的个人学习笔记
 │   ├── user/                          # 用户程序、课程测试与本地输入钩子
+│   ├── mkfs/                          # 课程磁盘镜像制作工具
+│   ├── doc/lab6/                      # 六阶段断电恢复记录
 │   ├── tests/                         # Lab 2 官方用户态测试
 │   └── support/                       # Lab 2 串口输入测试工具
 ├── labs/                             # 各实验的文档材料
@@ -107,15 +111,23 @@ OSpracticeA/
 │   │   ├── 01-进程状态机.puml          # 进程状态和锁交接图源
 │   │   ├── 01-进程状态机.png           # 进程状态图
 │   │   └── test_lab4.py              # 官方 bench、ID 9 与旧页表回归
-│   └── lab5/                         # Lab 5 写时复制与参数栈
-│       ├── lab5-实验说明书-学生版-V3.docx
-│       ├── lab5-v2-20261109.zip     # 课程增量包原件
-│       ├── lab5.md                   # 要求与逐项验收对应
-│       ├── lab5设计文档.md            # COW、引用计数与参数栈设计
-│       ├── lab5验收.md                # 现场命令、目的与机理、三个问题
-│       ├── 01-COW三阶段.puml          # 写时复制状态图源
-│       ├── 01-COW三阶段.png           # 写时复制状态图
-│       └── test_lab5.py              # 课程测试、综合测试与 Shell 恢复
+│   ├── lab5/                         # Lab 5 写时复制与参数栈
+│   │   ├── lab5-实验说明书-学生版-V3.docx
+│   │   ├── lab5-v2-20261109.zip     # 课程增量包原件
+│   │   ├── lab5.md                   # 要求与逐项验收对应
+│   │   ├── lab5设计文档.md            # COW、引用计数与参数栈设计
+│   │   ├── lab5验收.md                # 现场命令、目的与机理、三个问题
+│   │   ├── 01-COW三阶段.puml          # 写时复制状态图源
+│   │   ├── 01-COW三阶段.png           # 写时复制状态图
+│   │   └── test_lab5.py              # 课程测试、综合测试与 Shell 恢复
+│   └── lab6/                         # Lab 6 文件系统、日志与断电恢复
+│       ├── lab6-实验说明书-学生版-V3.docx
+│       ├── lab6-v2-20261111.zip     # 课程增量包原件
+│       ├── lab6.md                   # 实施计划、要求与验证对应
+│       ├── lab6设计文档.md            # 缓存、日志、文件与 ELF 装载设计
+│       ├── lab6验收.md                # 演示命令、目的与机理、三个问题
+│       ├── lab6自测记录.md            # 缓存、日志和六阶段断电测试记录
+│       └── test_lab6.py              # 隔离镜像回归与断电测试
 ├── xv6-riscv/                        # 完整的 xv6 RISC-V 参考源码
 │   ├── kernel/                       # 内核源码
 │   ├── user/                         # 用户程序与用户态库
@@ -134,4 +146,4 @@ OSpracticeA/
 
 其中，日常完成实验时使用 `docs/` 查看公共课程资料，在 `labs/labN/` 查看对应实验说明书、设计图、笔记、测试记录和报告，并在 `2024302111239-kernel/` 中逐轮开发操作系统。`xv6-riscv/` 用于阅读参考实现，`os-course-labs/` 用于生成和检查课程实验材料。
 
-Lab 1～5 均按当前内核验收，各份验收文档依次列出终端输入、实验目的与机理、三题问答：[Lab 1](./labs/lab1/lab1验收.md)、[Lab 2](./labs/lab2/lab2验收.md)、[Lab 3](./labs/lab3/lab3验收.md)、[Lab 4](./labs/lab4/lab4验收.md)和 [Lab 5](./labs/lab5/lab5验收.md)。Lab 0 的对应内容见 [Lab 0 讲解](./labs/lab0/lab0.md)，Lab 5 的写时复制与参数栈细节见[设计文档](./labs/lab5/lab5设计文档.md)。
+Lab 1～6 均按当前内核验收，各份验收文档依次列出终端输入、实验目的与机理、三题问答：[Lab 1](./labs/lab1/lab1验收.md)、[Lab 2](./labs/lab2/lab2验收.md)、[Lab 3](./labs/lab3/lab3验收.md)、[Lab 4](./labs/lab4/lab4验收.md)、[Lab 5](./labs/lab5/lab5验收.md)和 [Lab 6](./labs/lab6/lab6验收.md)。Lab 0 的对应内容见 [Lab 0 讲解](./labs/lab0/lab0.md)，文件系统的具体设计见 [Lab 6 设计文档](./labs/lab6/lab6设计文档.md)。

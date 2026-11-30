@@ -6,13 +6,13 @@
 #include "spinlock.h"
 #include "proc.h"
 
-/* 初始化时尚未有竞争，名字用于诊断；owner 只在持锁期间指向当前 CPU。 */
+/* 初始化时尚未有竞争，名字用于诊断；cpu 只在持锁期间指向当前 CPU。 */
 void
 initlock(struct spinlock *lock, const char *name)
 {
   lock->locked = 0;
-  lock->name = name;
-  lock->owner = 0;
+  lock->name = (char *)name;
+  lock->cpu = 0;
 }
 
 /* 最外层保存原中断状态；内层获取更多锁只增加计数，避免过早重新开中断。 */
@@ -40,7 +40,7 @@ pop_off(void)
 }
 
 /* 自旋之前屏蔽中断，防止中断处理器在同一 CPU 上争夺已被打断代码持有的锁。
- * 获取语义保证后续读写不会越过锁边界，owner 用于识别错误的递归获取。 */
+ * 获取语义保证后续读写不会越过锁边界，cpu 字段用于识别错误的递归获取。 */
 void
 acquire(struct spinlock *lock)
 {
@@ -49,7 +49,7 @@ acquire(struct spinlock *lock)
     panic("recursive lock");
   while (__atomic_exchange_n(&lock->locked, 1, __ATOMIC_ACQUIRE))
     ;
-  lock->owner = mycpu();
+  lock->cpu = mycpu();
 }
 
 /* 先撤销持有者再发布解锁；释放语义保证临界区写入先于其他 CPU 的下一次获取。
@@ -59,7 +59,7 @@ release(struct spinlock *lock)
 {
   if (!holding(lock))
     panic("release unlocked");
-  lock->owner = 0;
+  lock->cpu = 0;
   __atomic_store_n(&lock->locked, 0, __ATOMIC_RELEASE);
   pop_off();
 }
@@ -68,5 +68,5 @@ release(struct spinlock *lock)
 int
 holding(struct spinlock *lock)
 {
-  return lock->locked && lock->owner == mycpu();
+  return lock->locked && lock->cpu == mycpu();
 }

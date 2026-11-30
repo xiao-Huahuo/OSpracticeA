@@ -21,12 +21,16 @@ MAXVA = 1 << 38
 
 
 class Qemu:
-    def __init__(self, log: Path):
+    def __init__(self, log: Path, disk: Path = KERNEL / "fs.img", snapshot: bool = True):
         self.master, slave = pty.openpty()
         self.output = bytearray()
+        disk_args = ["-snapshot"] if snapshot else []
+        disk_args += ["-drive", f"file={disk},if=none,format=raw,id=x0",
+                      "-device", "virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0"]
         self.process = subprocess.Popen(
             ["qemu-system-riscv64", "-machine", "virt", "-bios", "none",
-             "-kernel", "kernel/kernel", "-nographic", "-d", "int", "-D", str(log)],
+             "-kernel", "kernel/kernel", "-nographic", "-d", "int", "-D", str(log),
+             "-global", "virtio-mmio.force-legacy=false"] + disk_args,
             cwd=KERNEL, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
         os.close(slave)
 
@@ -96,6 +100,7 @@ def dump_test(qemu: Qemu) -> int:
     stack = guard + guards * PAGE
     expected = {va: "r-xu" if va < meta["data"] else "rw-u"
                 for va in range(0, guard, PAGE)}
+    expected.update({guard + i * PAGE: "rw--" for i in range(guards)})
     expected.update({stack: "rw-u", MAXVA - 2 * PAGE: "rw--", MAXVA - PAGE: "r-x-"})
     assert {va: perm for va, (perm, _) in initial.items()} == expected, initial
     assert all(ad == "--" for _, ad in initial.values()), initial
@@ -170,30 +175,23 @@ def run(selftest: bool) -> None:
 
 def run_uart() -> None:
     disk = KERNEL / "fs.img"
-    created = not disk.exists()
+    assert disk.exists(), "请先构建文件系统镜像 fs.img"
     with TemporaryDirectory(prefix="ospractice-uart-") as directory:
         log = Path(directory) / "uart.log"
-        try:
-            if created:
-                with disk.open("wb") as stream:
-                    stream.truncate(1024 * 1024)
-            result = subprocess.run(
-                ["python3", "support/inject_uart.py", "--tree", str(KERNEL),
-                 "--script", str(Path(__file__).with_name("uart-storm.txt")),
-                 "--log", str(log)], cwd=KERNEL, capture_output=True,
-                text=True, encoding="utf-8", timeout=70)
-            print(result.stdout)
-            assert result.returncode == 0, result.stderr
-            text = log.read_text(encoding="utf-8")
-            assert "OSLAB1 sid=" in text and "sh> " in text
-            assert "TEST-1 PASS" in text and "BUFSTORM lines=4 bytes=19" in text
-            assert text.count("hi: user program running, pid=") >= 2, text[-2000:]
-            assert "spin 2" in text and "abc" in text
-            assert "kernel trap" not in text and "FAIL" not in text
-            print("Lab 3 unchanged course UART script/log: PASS")
-        finally:
-            if created:
-                disk.unlink(missing_ok=True)
+        result = subprocess.run(
+            ["python3", "support/inject_uart.py", "--tree", str(KERNEL),
+             "--script", str(Path(__file__).with_name("uart-storm.txt")),
+             "--log", str(log)], cwd=KERNEL, capture_output=True,
+            text=True, encoding="utf-8", timeout=70)
+        print(result.stdout)
+        assert result.returncode == 0, result.stderr
+        text = log.read_text(encoding="utf-8")
+        assert "OSLAB1 sid=" in text and "sh> " in text
+        assert "TEST-1 PASS" in text and "BUFSTORM lines=4 bytes=19" in text
+        assert text.count("hi: user program running, pid=") >= 2, text[-2000:]
+        assert "spin 2" in text and "abc" in text
+        assert "kernel trap" not in text and "FAIL" not in text
+        print("Lab 3 unchanged course UART script/log: PASS")
 
 
 if __name__ == "__main__":
