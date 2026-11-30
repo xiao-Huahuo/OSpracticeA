@@ -13,6 +13,7 @@
 | Lab 4 | V3 说明书与 v2 包已归档；每进程锁、时钟抢占、休眠唤醒、四个系统调用及 ID 9 两级优先级和 8 tick 老化已完成 |
 | Lab 5 | V3 说明书与 v2 包已归档；写时复制、物理页引用计数、参数栈和 `pmc` 观测已完成 |
 | Lab 6 | V3 说明书与 v2 包已归档；LFU 块缓存、写前日志、文件系统和磁盘 ELF 加载已完成 |
+| Git 归档 | Lab 0～6 均有提交标签，根目录保存七份对应的实验压缩包 |
 | 最近验证 | Lab 6 六阶段断电恢复、文件系统自测与 Lab 1～5 回归通过 |
 | 运行环境 | Apple Silicon macOS，QEMU 11.1.1，Homebrew RISC-V ELF 工具链 |
 | 下一步 | 按 Lab 6 验收文档现场演示并提交课程包 |
@@ -36,6 +37,13 @@ OSpracticeA/
 ├── README.md                         # 项目说明
 ├── Lab0-Lab6验收汇总.txt             # Lab 0～6 七份验收资料的原文汇总
 ├── Lab0-Lab6验收汇总.pdf             # 七份 Markdown 排版生成的 A4 PDF
+├── lab0-2024302111239.zip           # Lab 0 提交标签归档
+├── lab1-2024302111239.zip           # Lab 1 提交标签归档
+├── lab2-2024302111239.zip           # Lab 2 提交标签归档
+├── lab3-2024302111239.zip           # Lab 3 提交标签归档
+├── lab4-2024302111239.zip           # Lab 4 提交标签归档
+├── lab5-2024302111239.zip           # Lab 5 提交标签归档
+├── lab6-2024302111239.zip           # Lab 6 提交标签归档
 ├── .gitignore                       # Git 忽略规则
 ├── .vscode/                         # 当前项目的 VS Code 设置
 │   └── settings.json                # PlantUML 本地 Java 与实时预览配置
@@ -147,3 +155,5 @@ OSpracticeA/
 其中，日常完成实验时使用 `docs/` 查看公共课程资料，在 `labs/labN/` 查看对应实验说明书、设计图、笔记、测试记录和报告，并在 `2024302111239-kernel/` 中逐轮开发操作系统。`xv6-riscv/` 用于阅读参考实现，`os-course-labs/` 用于生成和检查课程实验材料。
 
 Lab 1～6 均按当前内核验收，各份验收文档依次列出终端输入、实验目的与机理、三题问答：[Lab 1](./labs/lab1/lab1验收.md)、[Lab 2](./labs/lab2/lab2验收.md)、[Lab 3](./labs/lab3/lab3验收.md)、[Lab 4](./labs/lab4/lab4验收.md)、[Lab 5](./labs/lab5/lab5验收.md)和 [Lab 6](./labs/lab6/lab6验收.md)。Lab 0 的对应内容见 [Lab 0 讲解](./labs/lab0/lab0.md)，文件系统的具体设计见 [Lab 6 设计文档](./labs/lab6/lab6设计文档.md)。
+
+七份 `labN-2024302111239.zip` 从各自的 `labN-submit` 标签导出并由 Git 管理。Lab 0 的标签补建在历史提交 `6ab662f`，该版本已包含三张图及说明，提交时间晚于 Lab 1 和 Lab 2。Lab 2 的提交标签早于退格修复，历史压缩包保留当时的版本，现场验收使用当前内核与验收文档。带 `提交-` 前缀的旧 Lab 5 和 Lab 6 压缩包保留在本机。
