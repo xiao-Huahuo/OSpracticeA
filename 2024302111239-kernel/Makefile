@@ -44,6 +44,8 @@ UPROGS += priority9
 UPROGS += zerocopy cowpair echo
 # 自编综合测试覆盖 COW 引用、参数边界、配额和终止。
 UPROGS += cowtest
+# 课程文件系统测试以 ELF 格式写入磁盘镜像，保留已有用户程序集合。
+UPROGS += fsstress cat crashtest
 kernel/userimg.S: user-flat/badecall.bin user-flat/bufstorm.bin \
                   user-flat/inputcheck.bin user-flat/badptr.bin
 
@@ -78,3 +80,27 @@ endif
 clean: clean-lab3
 clean-lab3:
 	rm -f kernel/userlayout.S
+
+# 磁盘镜像与内核共享课程参数，QEMU 挂载 VirtIO 设备供内核访问。
+HOSTCC ?= cc
+QEMUOPTS_FS = -global virtio-mmio.force-legacy=false \
+              -drive file=fs.img,if=none,format=raw,id=x0 \
+              -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+QEMU += $(QEMUOPTS_FS)
+.PRECIOUS: user-flat/%.bin
+
+user/_%: user-flat/%.bin
+	$(OBJCOPY) -S user-flat/$*.elf $@
+
+mkfs/mkfs: mkfs/mkfs.c kernel/fs.h kernel/param.h kernel/types.h kernel/stat.h kernel/course_sid.h
+	$(HOSTCC) -Wall -Werror -I. -o $@ mkfs/mkfs.c
+
+fs.img: mkfs/mkfs $(patsubst %,user/_%,$(UPROGS))
+	./mkfs/mkfs $@ $(patsubst %,user/_%,$(UPROGS))
+
+fsimg: fs.img
+qemu: fs.img
+
+clean: clean-lab6
+clean-lab6:
+	rm -f user/_* mkfs/mkfs fs.img

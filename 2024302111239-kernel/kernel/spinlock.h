@@ -1,20 +1,21 @@
-/* 自旋锁接口：短临界区用原子交换互斥，并记录持有它的 CPU 供 sched 检查。
- * 每次获取都成对屏蔽本核中断；条件等待须交给进程休眠，不能持锁空转等待事件。 */
-#ifndef KERNEL_SPINLOCK_H
-#define KERNEL_SPINLOCK_H
+/* 预置支撑代码（请勿修改） —— 自旋锁结构体独立头文件
+ * 与 lab2-lab5 基线 kernel/proc.h 中的 SPINLOCK_STRUCT_DEFINED 守卫保持兼容，
+ * 供 virtio_disk.c、sleeplock.h 等独立包含，避免重复定义冲突。
+ */
+#ifndef SPINLOCK_H
+#define SPINLOCK_H
+
+#include "types.h"
 
 struct cpu;
-struct spinlock {
-  volatile unsigned int locked;
-  const char *name;
-  struct cpu *owner;
-};
 
-void initlock(struct spinlock *lock, const char *name);
-void acquire(struct spinlock *lock);
-void release(struct spinlock *lock);
-int holding(struct spinlock *lock);
-void push_off(void);
-void pop_off(void);
+#ifndef SPINLOCK_STRUCT_DEFINED
+#define SPINLOCK_STRUCT_DEFINED
+struct spinlock {
+  volatile uint locked;
+  char *name;
+  struct cpu *cpu;                // 当前持有该锁的 CPU
+};
+#endif
 
 #endif
