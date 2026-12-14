@@ -26,8 +26,15 @@
 #define THROTTLE_BYTES (16 + COURSE_SID % 16)
 #define THROTTLE_NOPS 32
 
+/* 【Lab2·128B 环形缓冲区】UART 收到字符时 Shell 不一定正在 read，
+ * 因此先把字符暂存在内核数组中。
+ * 中断负责把新字节放入缓冲区，用户 read 再取走；读写下标递增并对数组容量取模，实现循环使用。 */
 /* read/write 索引单调递增，差值表示未读数量，对容量取模才得到数组下标。
  * input_line_chars 只跟踪已回显的当前行，用于判断退格是否能删字，与缓冲占用量含义不同。 */
+/* 【Lab2·UART 输入缓冲 / 条件锁】UART 中断与 Shell 可能同时访问输入缓冲区，
+ * 必须避免读写下标相互破坏。
+ * 用 input_lock 保护缓冲区，input_write 表示写到哪里，input_read 表示读到哪里。
+ * 缓冲空时读者休眠等待中断唤醒；缓冲满时不再写入，避免覆盖尚未读取的数据。 */
 static uint64 sent_bytes;
 static struct spinlock input_lock;
 static char input[LAB2_BUF_SIZE];
@@ -48,6 +55,10 @@ consoleinit(void)
 
 /* 同步输出一个字节：等 THRE 置位再写发送寄存器，按学号节流，保证 Banner 的字节顺序。
  * 记住调用前的中断状态，发送后只恢复原先已开启的中断，兼容启动和中断上下文。 */
+/* 【Lab1/2·UART 轮询输出】内核 Banner 最早就需要打印字符，
+ * 不能依赖还未建立好的用户进程。
+ * 每输出一个字节先等待 UART 发送寄存器可写，再写入字符；按课程参数加入节流。
+ * 操作期间暂关当前核中断，完成后恢复原中断状态，保证输出流程不被本核中断打断。 */
 void
 consoleputc(int c)
 {
@@ -56,8 +67,8 @@ consoleputc(int c)
 
   intr_off();
 
-  /* 等待硬件报告发送保持寄存器空闲；写 THR 提交本字节，而不是直接修改屏幕内容。
-   * 串口设备随后把该字节交给 QEMU，宿主机终端才显示字符。 */
+  /* 【UART 字符发送】发送寄存器未空时不能写下一个字节，先轮询等待可写，再把当前字节交给硬件。
+   * 【Banner 为什么能显示】写寄存器只是交给 UART 设备，设备经 QEMU 的串口通道把字符显示到终端。 */
   while ((uart[UART_LSR] & UART_LSR_THRE) == 0)
     ;
   uart[UART_THR] = (uint8)c;
@@ -75,6 +86,9 @@ consoleputc(int c)
 
 /* 中断生产者：读取硬件中所有已到达字节，完成控制键、回车统一、入队和回显，再按语义唤醒读者。
  * 缓冲满时丢弃新字节以保护数组边界；仅对成功接收的字符更新索引与当前行状态。 */
+/* 【Lab2·uartintr / 接收中断】用户敲键盘后 UART 产生中断，
+ * 内核要及时收下数据，不能让 Shell 一直轮询设备。
+ * 逐字节读取输入，持条件锁处理回车、退格和环形缓冲，最后唤醒可能正在等输入的进程。 */
 void
 uartintr(void)
 {
@@ -125,6 +139,9 @@ uartintr(void)
 
 /* 读取进程在 input_lock 下检查和取字节；空缓冲时让 sleep 原子地从此锁交接到进程锁。
  * 醒来继续循环检查，Control+P 也可唤醒读者做页表重放而不消耗输入字符。 */
+/* 【Lab4·consolegetc / 丢失唤醒】Shell 调用 read 时可能暂时没有字符，
+ * 继续占着 CPU 空等没有必要。
+ * 先持缓冲区条件锁检查；空时由 proc_sleep 原子交接锁并休眠，UART 写入数据后唤醒，再重新检查。 */
 int
 consolegetc(int block)
 {

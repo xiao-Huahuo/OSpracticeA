@@ -19,6 +19,9 @@ static uint64 ticks;
 
 /* scause 最高位置 1 表示中断，低位 9/5 分别为 S 态外部/时钟中断；返回 1/2 供上层区分。
  * 返回 0 表示不属于已处理设备事件，由调用方决定将用户进程终止还是报告内核异常。 */
+/* 【Lab2·devintr / 外部中断】时钟到期或 UART、
+ * 磁盘设备完成工作时，CPU 会向内核报告中断原因。
+ * 先看 scause 区分时钟和外部中断，再取设备号并调用对应驱动，处理完成后确认中断。 */
 static int
 devintr(void)
 {
@@ -91,6 +94,10 @@ tick_sleep(int count)
 
 /* 用户陷入后第一步切 stvec 到 kernelvec，防止内核执行期间再次中断时错误覆盖用户 trapframe。
  * 先保存用户 sepc，再分流 ecall、设备和非法访存；完成后检查终止标记并准备返回当前用户现场。 */
+/* 【Lab2·usertrap / scause / sepc】用户执行 ecall 或发生中断、
+ * 异常后，uservec 已保存寄存器，内核在这里决定怎么办。
+ * 先保存用户 PC，再检查 scause：系统调用走 syscall，COW 写缺页走修复函数，设备中断走驱动处理。
+ * 只有 ecall 需要把返回地址加 4；写缺页修好后必须重试原来的写指令。 */
 void
 usertrap(void)
 {
@@ -151,6 +158,9 @@ kerneltrap(void)
 
 /* 准备从 S 态返回 U 态：关闭中断、指定下次 uservec 向量，填入该进程专属的内核返回环境。
  * 设置 sepc 与 sstatus 后经同址跳板切换 satp；内核 C 代码不能在失去自身映射后继续顺序执行。 */
+/* 【Lab2·usertrapret / sstatus / sepc】系统调用或中断处理完之后，
+ * 还不能直接返回用户程序，因为返回环境需要重新设置。
+ * 先写好下一次陷入入口、用户返回 PC 和特权级状态，再进入 trampoline 的 userret 恢复寄存器并 sret。 */
 void
 usertrapret(void)
 {

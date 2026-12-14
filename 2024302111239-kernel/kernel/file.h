@@ -1,5 +1,5 @@
-/* 预置支撑代码（请勿修改） —— 打开文件结构、内存 inode 结构与设备开关表
- */
+/* 【Lab6·struct file / inode】因为 FD 只是当前进程的表下标，内核还需要文件对象记录读写权限、偏移及其对应 inode。
+ * open 建立 FD→struct file→inode 的关系，之后 read 不必重新查找文件名，就能直接定位文件内容。 */
 #ifndef FILE_H
 #define FILE_H
 
@@ -21,7 +21,7 @@ struct file {
 #define minor(dev)  ((dev) & 0xFFFF)
 #define mkdev(m, n) ((uint)((m) << 16 | (n)))
 
-// 内存中的活动 inode 副本
+// 【Lab6·内存 inode】磁盘 inode 保存文件元数据；内核为了共享打开文件的状态，还维护内存 inode 引用与锁。
 struct inode {
   uint dev;                    // 设备号
   uint inum;                   // Inode 编号

@@ -1,4 +1,4 @@
-/* 预置支撑代码（请勿修改） —— 支持空格分词参数的最小 shell（lab5 升级版）
+/* 【Lab2/5·Shell】用户每输入一条命令，Shell 负责解析程序名和参数，再 fork 子进程执行；父进程等待子进程结束。
  * 在 lab2 最小 shell 基础上增加按空白字符切分命令行参数（最多 15 个参数），
  * 构造以 NULL 结尾的 argv[] 数组传给 exec(argv[0], argv)，用于配合 lab5 阶段四
  * 验证内核 exec 的 argc/argv 用户栈规整装配（例如在 sh> 下执行 echo hi）。
@@ -22,7 +22,7 @@ static int parse_args(char *s, char *argv[], int max) {
   argv[argc] = 0;
   return argc;
 }
-
+// 【Lab2·Shell】因为命令需要作为独立程序执行，这里先等待输入，再 fork；父进程 wait，子进程 exec，结束后继续接收命令。
 int main(void) {
   static char buf[64];
   char *argv[MAXARGS];
@@ -36,7 +36,7 @@ int main(void) {
     int argc = parse_args(buf, argv, MAXARGS);
     if (argc == 0)
       continue;
-
+// 【Lab2·fork/exec/wait】因为 Shell 不能被新程序直接覆盖，所以创建子进程去 exec；父进程等待它退出后重新显示提示符。
     int pid = fork();
     if (pid < 0) {
       printf("fork failed\n");

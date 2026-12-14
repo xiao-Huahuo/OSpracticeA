@@ -1,12 +1,12 @@
-/* 内核最小格式化输出：逐字符解析格式串，最终统一经 consoleputc 发送到 UART。
- * 内核为 freestanding 环境，因此实现所需格式转换，不依赖宿主机 printf 或动态内存。 */
+/* 【Lab1·kprintf】内核需要向串口打印调试信息和 Banner，但还没有用户态标准输出库。
+ * 这里把格式字符串中的字符与数字转换成单个字符，最后统一交给 consoleputc 发送。 */
 #include <stdarg.h>
 #include "types.h"
 #include "riscv.h"
 #include "defs.h"
 
-/* 用“取余得到末位、整除去掉末位”把整数转为指定进制，所得字符顺序与显示顺序相反。
- * 先压入局部数组再倒序输出；do/while 使数值 0 也至少打印一个数字，小写字母用于十六进制。 */
+/* 【Lab1·整数输出】内核启动阶段没有现成的标准库 printf，但验收 Banner 需要把数字打印到 UART。
+ * 先用“取余”取出最低位数字，再“整除”去掉这一位；由于取出顺序与阅读顺序相反，最后倒序逐字节输出，数值 0 也能打印。 */
 static void
 print_unsigned(uint64 value, uint base)
 {
@@ -23,8 +23,8 @@ print_unsigned(uint64 value, uint base)
     consoleputc(digits[--count]);
 }
 
-/* 负数先输出负号，再转换其绝对值；最小有符号数的正值超出同类型上限，直接 -value 会溢出。
- * 这里先对 value+1 取负，再在无符号域加回 1，使最小整数也能正确输出。 */
+/* 【Lab1·有符号整数输出】打印错误码等负数时，不能把负号当作数字位一起处理。
+ * 先写负号再打印绝对值；最小负数直接取反会溢出，因此采用安全的无符号转换方法。 */
 static void
 print_signed(long value)
 {
@@ -36,8 +36,8 @@ print_signed(long value)
   }
 }
 
-/* 按格式串消费可变参数：普通字符直接输出，% 引出转换，l 表示读取 long 宽度。
- * va_arg 的取值类型必须匹配调用方传入类型；字符参数按 C 默认提升规则以 int 读取。 */
+/* 【Lab1·kprintf 格式化】验收输出既有固定文字也有整数或字符串，调用者可以使用 %d、%x、%s 等格式。
+ * 逐字符检查格式串，遇到格式符号就取对应参数并转换，普通字符则直接写到 UART。 */
 void
 kprintf(const char *format, ...)
 {

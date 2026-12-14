@@ -254,12 +254,12 @@ w_pmpaddr0(uint64 x)
   asm volatile("csrw pmpaddr0, %0" : : "r"(x));
 }
 
-// use riscv's sv39 page table scheme.
+// 【Lab3·Sv39】MMU 要知道当前采用哪种分页模式；SATP_SV39 是写入 satp 的模式标志，不是页表本身。
 #define SATP_SV39 (8L << 60)
 
 #define MAKE_SATP(pagetable) (SATP_SV39 | (((uint64)pagetable) >> 12))
 
-// supervisor address translation and protection;
+// 【Lab3·satp】该寄存器告诉 MMU 当前使用哪个根页表；从用户页表切到内核页表时必须更新它。
 // holds the address of the page table.
 static inline void
 w_satp(uint64 x)
@@ -371,7 +371,7 @@ r_ra()
   return x;
 }
 
-// flush the TLB.
+// 【Lab3·TLB】页表映射或权限被修改后，旧的地址翻译可能仍在 TLB 中，必须执行 sfence.vma 同步。
 static inline void
 sfence_vma()
 {
@@ -392,7 +392,7 @@ icache_fence()
 {
   asm volatile("fence.i" ::: "memory");
 }
-
+// 【Lab3·PTE】因为 MMU 要通过页表转换虚拟地址，这里定义页表项类型；每个 PTE 记录物理页号和访问权限。
 typedef uint64 pte_t;
 typedef uint64 *pagetable_t; // 512 PTEs
 
@@ -403,21 +403,21 @@ typedef uint64 *pagetable_t; // 512 PTEs
 
 #define PGROUNDUP(sz)  (((sz) + PGSIZE - 1) & ~(PGSIZE - 1))
 #define PGROUNDDOWN(a) (((a)) & ~(PGSIZE - 1))
-
+// 【Lab3·PTE 权限位】因为不同页面的读写、执行权限不同，PTE_V/R/W/X/U 分别描述有效、读、写、执行、用户态可访问。
 #define PTE_V (1L << 0) // valid
 #define PTE_R (1L << 1)
 #define PTE_W (1L << 2)
 #define PTE_X (1L << 3)
 #define PTE_U (1L << 4) // user can access
 
-// shift a physical address to the right place for a PTE.
+// 【Lab3·PTE 中的 PPN】页表项保存物理页号及权限位；PA2PTE 把物理地址转换成适合放入 PTE 的格式。
 #define PA2PTE(pa) ((((uint64)pa) >> 12) << 10)
 
 #define PTE2PA(pte) (((pte) >> 10) << 12)
 
 #define PTE_FLAGS(pte) ((pte) & 0x3FF)
 
-// extract the three 9-bit page table indices from a virtual address.
+// 【Lab3·VPN】Sv39 把虚拟地址拆为三级索引和页内偏移；PX 根据级别提取当前需要的 9 位索引。
 #define PXMASK         0x1FF // 9 bits
 #define PXSHIFT(level) (PGSHIFT + (9 * (level)))
 #define PX(level, va)  ((((uint64)(va)) >> PXSHIFT(level)) & PXMASK)

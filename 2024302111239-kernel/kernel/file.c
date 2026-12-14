@@ -118,7 +118,10 @@ filestat(struct file *f, uint64 addr)
   return -1;
 }
 
-// 按文件类型读取，inode 锁同时保护数据和 fork 后共享的读写偏移。
+/* 【Lab6·fileread / inode】系统调用层从 FD 找到 struct file 后，
+ * 这里才真正根据文件类型选择读取路径。
+ * 设备文件走设备驱动；普通文件取 inode 并调用 readi，根据读取量更新该打开文件的偏移。 */
+// 【fileread】普通文件调用 readi 读取 inode 的数据，设备文件直接交给设备驱动；两种路径都使用已经打开的文件对象。
 int
 fileread(struct file *f, uint64 addr, int n)
 {

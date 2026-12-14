@@ -24,7 +24,7 @@ static struct {
   struct logheader lh;
 } log;
 
-/* 日志头占一个物理块，磁盘上的非零 n 表示日志数据可供恢复重放。 */
+/* 【WAL 提交标记】日志头保存此次修改的目标块号；n=0 表示没有已提交的待安装日志，非零表示重启后应该重放。 */
 static void
 write_head(void)
 {
@@ -55,7 +55,10 @@ read_head(void)
   brelse(b);
 }
 
-/* 回放或正常安装均从日志数据区复制到原位，只有正常事务持有 bpin 引用。 */
+/* 【Lab6·install_trans / 日志重放】WAL 已提交后，
+ * 日志区有完整的新数据，即使断电也能照着它恢复。
+ * 逐个从日志区读取新数据，覆盖磁盘原来的块；正常提交还会解除对应的 Cache 固定。 */
+/* 【WAL 写回原位】无论正常提交还是崩溃恢复，都会按照日志头记录的目标块号把完整的新块覆盖到原位。 */
 static void
 install_trans(int recovering)
 {
@@ -100,7 +103,7 @@ initlog(int dev, struct superblock *sb)
   recover_from_log();
 }
 
-/* 至少保留三个未固定槽位供查询和提交搬运，等待者在当前事务释放预算后重查。 */
+/* 【WAL 容量控制】日志使用 Cache 保存待提交的新块，begin_op 要限制同时修改的块数，并留出槽位给读盘和日志搬运。 */
 void
 begin_op(void)
 {
@@ -112,7 +115,7 @@ begin_op(void)
   release(&log.lock);
 }
 
-/* 同块重复写只保留一项和一次固定，调用者仍须持该块睡眠锁。 */
+/* 【日志吸收】同一个磁盘块在事务里多次改动，只登记一次块号并固定一次；提交时只需写入它最后的新内容。 */
 void
 log_write(struct buf *b)
 {
@@ -134,7 +137,7 @@ log_write(struct buf *b)
   b->dirty = 1;
   release(&log.lock);
 }
-
+// 【Lab6·write_log】因为多块修改不能逐块直接提交，先把 Cache 中的完整新数据逐块保存到磁盘日志区，原位暂时不动。
 static void
 write_log(void)
 {
@@ -151,7 +154,10 @@ write_log(void)
   }
 }
 
-/* 四步依次写日志数据、写提交头、安装原位块、清空日志头，断电点位于各步之间或中途。 */
+/* 【Lab6·WAL / commit】一次文件操作可能同时改位图、
+ * inode 和目录，若只写完一部分就断电，磁盘结构会互相矛盾。
+ * 先把全部新块写入磁盘日志区，再写非零日志头宣布提交，之后把数据写回原位，最后清空日志头。 */
+/* 【WAL 的关键次序】先把新数据完整写到日志区，才能落盘提交头；提交后即使原位只写了一半，启动时仍能重放。 */
 static void
 commit(void)
 {
@@ -169,7 +175,7 @@ commit(void)
   log.lh.n = 0;
   write_head();
 }
-
+// 【Lab6·end_op】因为多个文件操作可能共享一个事务，只有最后一个操作结束后才调用 commit；效果是整个事务一起提交。
 void
 end_op(void)
 {

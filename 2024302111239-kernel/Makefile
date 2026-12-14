@@ -24,6 +24,7 @@ kernel/kernel: $(OBJS) kernel/kernel.ld
 kernel/trampoline_wrap.o: kernel/trampoline.S
 
 # 验收环境固定(排雷环节禁止改动本行以下内容)
+# 【Lab1·QEMU 启动】执行 make qemu 时，先构建内核镜像，再让 QEMU 从 virt 机器的启动环境加载 kernel/kernel，并通过终端串口观察内核输出。
 qemu: kernel/kernel
 	$(QEMU) -machine virt -bios none -kernel kernel/kernel -nographic
 

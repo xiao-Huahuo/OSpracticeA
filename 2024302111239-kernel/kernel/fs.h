@@ -41,19 +41,19 @@ struct dinode {
 // 每个磁盘块包含的 dinode 数量
 #define IPB (BSIZE / sizeof(struct dinode))
 
-// 给定 inode 编号 i，计算其所在的磁盘块号
+// 【Lab6·inode 存放位置】inode 是编号不是磁盘地址，IBLOCK 才能换算出这个 inode 存在哪个磁盘块中。
 #define IBLOCK(i, sb) ((i) / IPB + (sb).inodestart)
 
 // 每个位图块包含的比特数
 #define BPB (BSIZE * 8)
 
-// 给定数据块号 b，计算管理其空闲状态的位图磁盘块号
+// 【Lab6·磁盘位图】一个位图块保存 BSIZE*8 个分配标记，BBLOCK 用磁盘块号找到对应的位图块。
 #define BBLOCK(b, sb) ((b) / BPB + (sb).bmapstart)
 
 // 目录项最大文件名长度
 #define DIRSIZ 14
 
-// 目录项结构（16 字节）：目录文件的数据区由连续 struct dirent 数组组成
+// 【Lab6·目录项】目录文件不是普通文本，而是一组“文件名 + inode 编号”的记录，open 按名字查到 inode 就靠它。
 struct dirent {
   ushort inum;                 // inum == 0 表示空闲目录项槽位
 #if defined(__GNUC__) && !defined(__clang__)

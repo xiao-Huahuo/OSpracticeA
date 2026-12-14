@@ -1,5 +1,8 @@
-/* Sv39 三级页表管理：将虚拟地址 VA 翻译为物理地址 PA，同时检查 PTE 页表项上的访问权限。
- * 本模块拥有中间页表；叶子映射背后的物理页由调用方拥有，映射失败时两类资源分别回滚。 */
+/* 【Lab3·MMU / Sv39 页表】用户程序发出虚拟地址，
+ * 硬件 MMU 才负责查 TLB、必要时逐级查页表并得到物理地址。
+ * 本文件不模拟 MMU，而是由内核创建页表、填写 PTE 权限并提供 copyin/copyout，供硬件地址翻译使用。 */
+/* 【Lab3·地址映射】真正翻译每次访存的是硬件 MMU；这里的 C 代码负责建立并修改 MMU 读取的 Sv39 页表。
+ * 【映射与物理页的关系】建立 PTE 要分配中间页表，但实际映射到的物理数据页可能由别的函数持有，清理时要区分。 */
 #include "types.h"
 #include "riscv.h"
 #include "memlayout.h"
@@ -21,6 +24,9 @@ static pagetable_t kernel_pagetable;
 
 /* 按 VPN[2]、VPN[1] 找到 L0 表，返回目标 PTE 的地址，供调用方读取或修改该项。
  * allocate 决定是否新建缺失中间表；最多新建两级，links/pages 只记录本次路径，失败就反向清理。 */
+/* 【Lab3·walk / 三级页表】映射虚拟地址前，
+ * 需要找到它对应的叶子页表项 PTE；根页表不能直接定位所有地址。
+ * 依据 VA 的三级索引逐层查找，允许创建时才分配缺失的中间页表，最终返回叶子 PTE 的地址。 */
 static pte_t *
 walk(pagetable_t table, uint64 va, int allocate)
 {
@@ -112,6 +118,9 @@ mapfinish(pagetable_t table, int level, uint64 base,
 
 /* 建立整个 VA 区间到连续 PA 区间的映射，成功 0、失败 -1，重复映射会保留旧项并报错。
  * 事务只拥有自己申请的中间表；传入物理页的所有权仍在调用方，失败时由调用方归还叶页。 */
+/* 【Lab3·vmmap / 建立映射】分配了物理页以后，用户或内核还必须知道哪个虚拟地址能够访问它。
+ * 先验证对齐、权限和旧映射，再调用 walk 定位 PTE，
+ * 逐页写入物理页号与权限；失败则撤销本轮修改。 */
 int
 vmmap(pagetable_t table, uint64 va, uint64 pa, uint64 size, int flags)
 {
@@ -258,6 +267,10 @@ vmalloc(pagetable_t table, uint64 start, uint64 end, int flags)
 
 /* 为 fork 建立只读共享映射：可写页变为 COW，只读代码页保持只读，保护页单独分配。
  * 子表全部建立后才修改父表；中途失败先回滚子映射及引用，父表保持原样。 */
+/* 【Lab5·vmclone / COW fork】旧 fork 给子进程复制整份用户内存，
+ * Shell 随后 exec 时很多复制立即白费。
+ * 这里给子进程建立独立页表，却映射父进程原有物理页并增加引用计数；原可写页在父子 PTE 中改成只读 COW。
+ * 最后刷新 TLB 使写保护生效；只读页无需伪装成 COW，失败时应恢复已有映射与引用。 */
 int
 vmclone(pagetable_t dst, pagetable_t src, uint64 size)
 {
@@ -337,6 +350,10 @@ record_cow_copy(pagetable_t table)
 
 /* 将一个合法 COW 叶项变为可写：只有一份引用时原地恢复，多份引用时复制完整物理页。
  * 新映射先发布并刷新 TLB，再递减旧页引用；只有实际分配并复制才计入 pmc 和进程预算。 */
+/* 【Lab5·cow_alloc / 写时复制】用户写共享页时，
+ * MMU 发现 W=0 触发写缺页；内核必须先判断它是否真是 COW。
+ * 如果 refcnt=1，只恢复当前 PTE 的写权限；若仍被多人引用，就分配新页复制数据，再把当前 PTE 指向新页。
+ * 更新写权限与 COW 标志并刷新 TLB，返回后重新执行刚才失败的写指令。 */
 int
 cow_alloc(pagetable_t table, uint64 va)
 {
@@ -349,7 +366,7 @@ cow_alloc(pagetable_t table, uint64 va)
     return 0;
   if (!(*pte & PTE_COW))
     return -1;
-
+// 【Lab5·refcnt 决定是否复制】因为物理页可能被父子共享，引用数为 1 时只恢复写权限；大于 1 才分配新页，避免覆盖别人数据。
   uint64 oldpa = PTE2PA(*pte), refs = kref_get(oldpa);
   if (refs == 0)
     panic("cow: unowned page");
@@ -374,6 +391,9 @@ cow_alloc(pagetable_t table, uint64 va)
 
 /* 预先检查整个用户缓冲的地址范围与逐页权限，成功 0、失败 -1；用 MAXVA-va 判断尾部溢出。
  * 第一遍只检查权限，第二遍才分离写入所需的 COW 页，避免后页非法时先修改前页映射。 */
+/* 【Lab3/5·vmcheck / 用户指针检查】用户传给系统调用的指针可能越界、
+ * 不可访问，内核不能直接相信它。
+ * 先检查长度是否越界，再逐页核对用户权限；写入 COW 页时先处理复制，确认安全后才允许数据搬运。 */
 int
 vmcheck(pagetable_t table, uint64 va, uint64 count, int write)
 {
@@ -432,6 +452,8 @@ copyuser(pagetable_t table, void *kernel, uint64 user, uint64 count, int out)
 }
 
 /* 把 src 用户虚拟地址处的 count 字节读入内核 dst；U/R 任一不足、缺页或越界均返回 -1。 */
+/* 【Lab3·copyin】内核读取用户参数时，用户虚拟地址不能直接当成内核内存指针。
+ * 先检查用户页表权限并按页换算地址，再将用户数据安全复制到内核。 */
 int
 copyin(pagetable_t table, void *dst, uint64 src, uint64 count)
 {
@@ -439,6 +461,8 @@ copyin(pagetable_t table, void *dst, uint64 src, uint64 count)
 }
 
 /* 把内核 src 写入用户 dst；预检查允许原本可写的 COW 页并先分离，真正只读页仍拒绝。 */
+/* 【Lab3/5·copyout】内核需要把读取结果写回用户缓冲区。
+ * 先检查用户页表及写权限，必要时处理 COW，再逐页把内核数据复制到用户空间。 */
 int
 copyout(pagetable_t table, uint64 dst, const void *src, uint64 count)
 {
@@ -504,6 +528,9 @@ dump_pagetable(pagetable_t table)
 
 /* 建立内核根表：把全部 RAM 恒等映射，再映射 UART、PLIC 与双方共用的高地址跳板。
  * 只读链接脚本未给 etext，RAM 按本阶段约束使用 RWX；时钟用 CSR，无需 CLINT MMIO 映射。 */
+/* 【Lab3·vmkernel / 内核页表】启用 Sv39 后，
+ * 内核仍需要访问自身代码、物理内存和 UART 等设备。
+ * 将 RAM 与外设地址映射进同一内核页表，再映射 trampoline，最后交给 satp 启用。 */
 pagetable_t
 vmkernel(void)
 {
@@ -535,6 +562,9 @@ vmkernel(void)
 
 /* 创建用户根表并安装顶部两页：trampoline RX、trapframe RW，两者 U 位均为 0，只准 S 态使用。
  * 跳板物理页全进程共享，trapframe 物理页由各进程独占；代码、数据、guard 和栈稍后由 proc.c 装配。 */
+/* 【Lab3·vmuser / 用户页表】不同进程必须拥有彼此隔离的虚拟地址空间，不能共用一份用户页表。
+ * 先分配新的根页表，再放入共享跳板和当前进程独有的 Trapframe；
+ * 程序段与用户栈由 exec 继续映射。 */
 pagetable_t
 vmuser(uint64 trapframe)
 {

@@ -12,6 +12,9 @@ memset(void *dst, int value, uint count)
   return dst;
 }
 
+/* 【Lab3·memmove】当内核已经有合法的可访问地址时，
+ * 只需要逐字节搬数据，不必再查询某个用户进程的页表。
+ * 这里处理普通内存复制及源、目标重叠问题；用户地址必须先经 copyin/copyout 检查和转换。 */
 void *
 memmove(void *dst, const void *src, uint count)
 {

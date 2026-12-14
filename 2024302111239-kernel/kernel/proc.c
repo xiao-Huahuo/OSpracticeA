@@ -63,8 +63,11 @@ freeproc(struct proc *p)
   release(&p->lock);
 }
 
-/* 新进程第一次被调度时从这里开始，直接进入用户态返回准备流程。
- * 后续调度恢复的是它上次 swtch 的返回位置，只有初次 context.ra 被设置为本函数。 */
+/* 【Lab4/6·forkret】新进程第一次得到 CPU 时还没有之前的内核现场可恢复，
+ * 需要一个固定的首次入口。
+ * 先完成调度器与进程锁交接；首个进程再挂载文件系统、准备标准输入输出并从磁盘启动 Shell。 */
+/* 【第一次进程切换】新进程尚无既往内核执行位置，第一次 swtch 的目标设为 forkret，随后才能准备返回用户态。
+ * 【后续再次运行】下一次恢复 Context 时从上次 sched/swtch 的位置继续，不会每次都重新运行 forkret。 */
 static void
 forkret(void)
 {
@@ -184,6 +187,9 @@ load_segment(pagetable_t table, struct inode *ip, struct proghdr *ph)
   return 0;
 }
 
+/* 【Lab6·load_elf】exec 找到磁盘中的 ELF 文件后，
+ * 不能把文件字节原封不动塞进用户内存，需要按段加载。
+ * 读取各段头确认地址与权限，再分配用户页、拷入段内容，最后检查程序入口能否执行。 */
 /* 顺序核对 ELF 程序段并记录已映射的大小，调用者据此回收任意失败阶段的页面。 */
 static int
 load_elf(pagetable_t table, struct inode *ip, struct elfhdr *elf, uint64 *size)
@@ -250,7 +256,11 @@ build_user_stack(pagetable_t table, uint64 top, char *const *argv, int argc,
   return 0;
 }
 
-/* 磁盘 ELF 先加载到临时页表，文件、事务、页表和用户栈全部就绪后才替换旧映像。 */
+/* 【Lab5/6·proc_exec】Shell 的子进程想运行新程序，
+ * 但不能因为加载失败就先毁掉原来的进程地址空间。
+ * 先把用户参数留在内核，按路径找 ELF 并装入临时页表，再布置保护页、用户栈和 argv。
+ * 所有步骤成功后才替换旧页表并释放旧空间；中途失败则释放临时资源，让旧程序仍可继续运行。 */
+/* 【exec 安全替换】程序映像尚未加载成功时保留旧地址空间，只有 ELF、用户栈和参数全部准备好才正式换页表。 */
 int
 proc_exec(struct proc *p, const char *name, char *const *argv, int argc)
 {
@@ -422,8 +432,11 @@ sched(void)
   c->intena = enabled;
 }
 
-/* 从轮转游标的下一槽开始扫描，记录当前最高优先级；同级首个候选自然轮转。
- * 返回的只是槽号，实际切换前仍需重取该槽锁并确认 RUNNABLE。 */
+/* 【Lab4·优先级调度 / RR】多个进程同时 RUNNABLE 时，
+ * 调度器要先决定运行哪个，既照顾高优先级也避免同级饿死。
+ * 从上次选中进程的后一个槽位扫描，挑当前优先级最高者；同优先级借轮转起点交替获得 CPU。 */
+/* 【同级 RR】从上次获选位置的下一格开始扫描，最高优先级优先；若优先级相同，让不同进程轮流获选。
+ * 【调度防竞争】选好候选进程后还要重新加锁确认 RUNNABLE，因为扫描和实际切换之间进程状态可能改变。 */
 static int
 pick_runnable(struct cpu *c)
 {
@@ -441,8 +454,11 @@ pick_runnable(struct cpu *c)
   return best;
 }
 
-/* CPU 在自身调度器栈上选进程；跨 swtch 持有被选进程锁，返回后再释放。
- * 每轮先开中断接收唤醒事件，空闲时以 wfi 等下一次中断，避免关中断空转。 */
+/* 【Lab4·scheduler / 独立调度栈】进程让出 CPU 后，内核不能继续依赖它的栈去挑选下一进程。
+ * 调度器使用每核独立栈，选中 RUNNABLE 进程并置 RUNNING，
+ * 然后 swtch 到该进程的内核 Context。 */
+/* 【独立调度器栈】进程被挂起或退出后不能靠它的内核栈选下一进程；调度器用自己的栈调用 swtch。
+ * 【等待可运行进程】没有 RUNNABLE 进程时，调度器允许中断到来，并用 wfi 等待设备或时钟事件唤醒。 */
 void
 scheduler(void)
 {
@@ -460,8 +476,8 @@ scheduler(void)
     struct proc *p = &procs[index];
     acquire(&p->lock);
     if (p->state == RUNNABLE) {
-      /* 分发前重置当前片长；低优先级进程通过老化升到高档后，运行一次便回到基础档。
-       * 轮转游标在此推进，调度器返回时的状态由进程自身在 sched 前发布。 */
+      /* 【调度开始运行】把进程置 RUNNING 前，清零本次时间片和等待时间；老化获得的临时优先级在实际运行后恢复。
+       * 【RR 下一次从哪儿选】记录刚获得 CPU 的槽位，下一轮从它后面开始扫描，避免总选中第一个同级进程。 */
       p->last_slice_ticks = 0;
       p->wait_ticks = 0;
       p->priority = p->base_priority;
@@ -488,8 +504,11 @@ proc_yield(void)
   release(&p->lock);
 }
 
-/* 调用方持有条件锁进入；先取得进程锁再释放条件锁，消除检查与休眠之间的丢失唤醒窗口。
- * 醒来后恢复原条件锁，调用方还需重新检查条件，不能把一次唤醒当成条件已成立。 */
+/* 【Lab4·条件锁 / 进程锁 / 丢失唤醒】Shell 检查到 UART 缓冲区为空后，
+ * 如果尚未登记睡眠就收到字符，可能永远等不到第二次唤醒。
+ * 因此先获取 p->lock 再释放条件锁，设置 SLEEPING 后切给调度器；醒来时恢复条件锁再检查缓冲区。 */
+/* 【防止丢失唤醒】检查到缓冲区为空后，先拿进程锁再释放条件锁，让生产者不可能在登记 SLEEPING 前漏掉唤醒。
+ * 【醒来再检查】wakeup 只把进程变回 RUNNABLE，不保证缓冲区一定有数据；调用方必须重新检查等待条件。 */
 static void
 sleep_on(void *chan, struct spinlock *condition, int interruptible)
 {
@@ -545,8 +564,8 @@ proc_wakeup(void *chan)
   }
 }
 
-/* 用户态时钟中断才计入进程 CPU 时间；内核态中断只维护全局时钟，不抬高测试采样值。
- * 当前片长由调度器在每次分发前清零，离开 CPU 后仍保留最后完成的长度供查询。 */
+/* 【Lab4·运行时间】进程不会自己记录已执行多久；用户态时钟中断到来时，内核给当前进程累计一个 CPU tick。
+ * 【时间片统计】进程每次获得 CPU 时重新计数当前时间片，便于 schedstat 查看最近一次连续运行的 tick。 */
 void
 proc_account_user_tick(void)
 {
@@ -557,8 +576,11 @@ proc_account_user_tick(void)
   release(&p->lock);
 }
 
-/* ID 9 只对正在等待的低优先级进程计时；满 8 次时钟中断提升一级。
- * 提升只影响下次选取，进程真正运行一次后由调度器恢复基础优先级。 */
+/* 【Lab4·8 tick 老化】如果一直优先选高优先级进程，
+ * 低优先级任务可能长期处于 RUNNABLE 却得不到 CPU。
+ * 时钟推进时累计低档进程的就绪等待 tick，等满 8 tick 临时升档；真正运行一次后恢复基础档。 */
+/* 【老化触发条件】只给处于 RUNNABLE 且处于低优先级的进程累计等待 tick，睡着或正在运行的不算。
+ * 【老化实际效果】等满 8 tick 后临时升为高档，帮助进程获得一次 CPU；被选中后恢复原有基础优先级。 */
 void
 proc_age_runnable(void)
 {
@@ -655,9 +677,12 @@ proc_kill(int pid)
   return -1;
 }
 
-/* 建立子进程独立页表和上下文，共享父进程的有效用户页并对可写页设置 COW 写保护。
- * 映射失败时清理子资源，父页表与引用数维持创建前状态。
- * 父返回子 PID，子返回 0，区别来自子 trapframe.a0；子进入 U 态前会重填自己的内核返回环境。 */
+/* 【Lab2/5·proc_fork】Shell 运行命令前先 fork；父进程留在 Shell，子进程拥有独立 PCB 并从同一用户位置返回。
+ * 先建立子进程及独立页表，用 COW 共享用户物理页，再复制 Trapframe 和打开文件引用。
+ * 最后让子进程 RUNNABLE：父进程收到子 PID，子进程看到 fork 返回 0，随后可 exec 新程序。 */
+/* 【fork 前后区别】子进程仍有独立 PCB、页表与内核栈，但 COW 让父子页表暂时指向同一物理数据页。
+ * 【fork 失败回滚】子进程没有建立完整时不能发布给调度器，已分配资源与增加的引用要逐项退回。
+ * 【fork 的两个返回值】父进程收到新子进程 PID；子进程的 Trapframe.a0 被置零，因此从同一调用位置继续时看到返回 0。 */
 int
 proc_fork(void)
 {

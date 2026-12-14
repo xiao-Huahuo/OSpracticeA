@@ -1,8 +1,8 @@
         #
-        # low-level code to handle traps from user space into
+        # 【Lab2·Trampoline】用户态发生系统调用或异常时，CPU 已进入 S 态，但仍暂用用户页表；需要跳板保存现场并切换执行环境。
         # the kernel, and returns from kernel to user.
         #
-        # the kernel maps the page holding this code
+        # 【为什么映射同一位置】切换 satp 的前后都要继续执行同一段指令，因此内核页表和用户页表必须在同一虚拟地址映射 Trampoline。
         # at the same virtual address (TRAMPOLINE)
         # in user and kernel space so that it continues
         # to work when it switches page tables.
@@ -18,7 +18,7 @@
 # SHF_ALLOC/SHF_EXECINSTR 标志:链接后不进入任何可加载段(符号地址为 0),
 # lab3 启用 uservec/userret 时首次陷入将跳转 0 地址。参考库 xv6 依靠其
 # kernel.ld 的 *(trampsec) 收集规则规避,本课程预置 kernel.ld 无该规则,
-# 故在此修复。段对齐保证跳板页满足页表整页映射前提。
+# 【Lab2/3·uservec 入口】因为用户陷入内核时仍使用用户页表，跳板必须在用户/内核两套页表的同一虚拟地址可执行，才能安全保存现场和切换 satp。
 .section trampsec, "ax"
 .align 12
 .globl trampoline
@@ -29,21 +29,21 @@ trampoline:
 uservec:    
 	#
         # trap.c sets stvec to point here, so
-        # traps from user space start here,
+        # 【uservec 的入口时机】CPU 从 U 态陷入时，按照 stvec 跳到这里；此刻还不能直接使用普通内核栈与页表。
         # in supervisor mode, but with a
         # user page table.
         #
 
-        # save user a0 in sscratch so
+        # 【保存 a0】下面需要借用 a0 作 Trapframe 地址，因此先把用户原本的 a0 暂存 sscratch，稍后再补存回 Trapframe。
         # a0 can be used to get at TRAPFRAME.
         csrw sscratch, a0
 
-        # each process has a separate p->trapframe memory area,
+        # 【每进程独立现场】不同进程的 Trapframe 物理页不同，但在各自用户页表里都映射到相同的 TRAPFRAME 虚拟地址。
         # but it's mapped to the same virtual address
         # (TRAPFRAME) in every process's user page table.
         li a0, TRAPFRAME
         
-        # save the user registers in TRAPFRAME
+        # 【uservec 保存现场】把用户通用寄存器写进当前进程 Trapframe，这样系统调用或调度完成后可以无损恢复用户程序。
         sd ra, 40(a0)
         sd sp, 48(a0)
         sd gp, 56(a0)
@@ -79,48 +79,48 @@ uservec:
         csrr t0, sscratch
         sd t0, 112(a0)
 
-        # initialize kernel stack pointer, from p->trapframe->kernel_sp
+        # 【切换到进程内核栈】用户态 sp 不能直接用来运行内核，先从 Trapframe 取出该进程的 kernel_sp。
         ld sp, 8(a0)
 
         # make tp hold the current hartid, from p->trapframe->kernel_hartid
         ld tp, 32(a0)
 
-        # load the address of usertrap(), from p->trapframe->kernel_trap
+        # 【进入 C 语言陷入处理】现场和执行环境准备妥当后，读取预存的 usertrap 地址，转入内核代码判断 scause。
         ld t0, 16(a0)
 
-        # fetch the kernel page table address, from p->trapframe->kernel_satp.
+        # 【准备切换页表】陷入时仍沿用用户 satp，先从 Trapframe 取内核页表地址，然后才能写 satp。
         ld t1, 0(a0)
 
         # wait for any previous memory operations to complete, so that
         # they use the user page table.
         sfence.vma zero, zero
 
-        # install the kernel page table.
+        # 【切换 satp】保存完用户现场后改用全局内核页表，让接下来的 usertrap 能访问内核内存与设备。
         csrw satp, t1
 
-        # flush now-stale user entries from the TLB.
+        # 【同步 TLB】satp 改变后刷新地址翻译缓存，避免继续用旧地址空间的翻译结果。
         sfence.vma zero, zero
 
-        # call usertrap()
+        # 【交给 usertrap】uservec 只负责保存现场和切换环境；用户为何陷入要由 usertrap 检查 scause 决定。
         jalr t0
 
 .globl userret
 userret:
-        # usertrap() returns here, with user satp in a0.
+        # 【userret / 返回用户态】陷入处理完成后走回跳板：切换回用户页表、恢复 Trapframe 的寄存器，再执行 sret。
         # return from kernel to user.
 
         # flush icache, in case this is the first time
         # we're running this proc on this hart.
         fence.i
 
-        # switch to the user page table.
+        # 【返回用户地址空间】先将 satp 切回目标进程的用户页表，随后才能用相同的 TRAPFRAME 地址恢复该进程现场。
         sfence.vma zero, zero
         csrw satp, a0
         sfence.vma zero, zero
 
         li a0, TRAPFRAME
 
-        # restore all but a0 from TRAPFRAME
+        # 【恢复用户现场】从 Trapframe 逐个取回用户寄存器；a0 最后恢复，因为它此前被用作 Trapframe 指针。
         ld ra, 40(a0)
         ld sp, 48(a0)
         ld gp, 56(a0)
@@ -155,6 +155,6 @@ userret:
 	# restore user a0
         ld a0, 112(a0)
         
-        # return to user mode and user pc.
+        # 【sret】用户寄存器恢复后，sret 按 sstatus 切回 U 态，并从 sepc 指定的用户 PC 继续执行。
         # prepare_return() sets up sstatus and sepc.
         sret

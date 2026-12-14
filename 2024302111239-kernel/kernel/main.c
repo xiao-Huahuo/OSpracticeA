@@ -13,6 +13,10 @@
 
 /* 初始化顺序有依赖：先有页分配和内核页表，才能创建进程页表、trapframe 与内核栈。
  * 启动输出是历史验收接口，先打印规定内容，再进入本轮交互流程。 */
+/* 【Lab1·kernel_main / 内核页表 / Banner】mret 进入 S 态后由这里接管，
+ * 说明早期启动配置已经完成。
+ * 先初始化物理页分配器并建立内核页表，再安装页表、输出验收 Banner，随后准备中断和设备。
+ * 最后进入进程调度；需要睡眠的磁盘挂载不在最早的无进程阶段直接执行。 */
 void
 kernel_main(void)
 {
@@ -33,8 +37,8 @@ kernel_main(void)
   w_satp(vmsatp(table));
   sfence_vma();
 
-  /* 学号 Banner 必须符合个人协议：十进制 sid、小写十六进制 mod97，再输出整数边界、空串及长串。
-   * 这些输出从最早实验一直保留，用于确认新增内存或中断功能没有破坏原串口通道。 */
+  /* 【Lab1·Banner 行协议】因为验收程序需要自动确认内核已启动，kernel_main 必须按固定格式打印学号和校验值。
+   * kprintf 经 consoleputc 从 UART 输出该行，脚本才能可靠识别，而不是凭肉眼判断内核是否成功启动。 */
   kprintf("OSLAB1 sid=%ld mod97=0x%x\n", (long)COURSE_SID,
           (uint)(COURSE_SID % 97));
   kprintf("SELFTEST zero=%d min=%d max=%d hex=0x%x empty=[%s]\n",

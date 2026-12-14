@@ -14,6 +14,9 @@
 #include "fcntl.h"
 
 /* 文件描述符先查本进程表，返回的文件引用由调用线程继续持有。 */
+/* 【Lab6·FD / argfd】用户传来的 read(3) 只有整数 3，
+ * 本身没有任何文件地址，必须先在当前进程 PCB 中找映射。
+ * argfd 检查描述符并查 ofile[] 获得 struct file；fdalloc 则给新打开文件找空余下标返回用户。 */
 static int
 argfd(int n, int *pfd, struct file **pf)
 {
@@ -190,7 +193,10 @@ fail:
   return 0;
 }
 
-/* 新硬链接与原 inode 引用在同一事务内更新，任何新目录项失败都回滚链接数。 */
+/* 【Lab6·硬链接 / nlink】硬链接不是复制文件内容，
+ * 而是让新文件名也指向原来的 inode。
+ * 事务内找到目标并确认不是目录，增加 nlink，再给新名字创建目录项；失败则撤销链接数变更。 */
+/* 【硬链接与事务】创建新目录项和增加原 inode 的 nlink 必须一起成功，否则文件名数量与 inode 记录会不一致。 */
 uint64
 sys_link(void)
 {
@@ -280,7 +286,10 @@ bad_parent:
   return -1;
 }
 
-/* 打开成功时文件表接管 inode 引用，分配失败时归还各资源并结束事务。 */
+/* 【Lab6·open / 文件名到 FD】用户只知道文件名，
+ * read 以后却只传 FD，因此 open 必须提前建立这层关系。
+ * 按路径查目录项找到 inode，分配 struct file 和 PCB.ofile[] 槽位，设置权限与偏移，返回 FD。 */
+/* 【open 引用归属】成功后 struct file 持有 inode，PCB 的 ofile[] 再指向这个文件对象；失败就撤销分配和引用。 */
 uint64
 sys_open(void)
 {

@@ -36,7 +36,10 @@ fsinit(int dev)
   initlog(dev, &sb);
 }
 
-/* 新分配的数据块先清零并登记日志，避免旧文件内容泄露给新文件。 */
+/* 【Lab6·bzero / 新块清零】分配到的磁盘块可能仍存放旧文件内容，
+ * 新文件不能直接看到这些残留数据。
+ * 先 bread 取得该块，在 Cache 中清零，再用 log_write 把修改加入本次 WAL 事务。 */
+/* 【bzero 为什么存在】磁盘分配器把空闲块给新文件时，里面可能残留旧内容，先清零才能保证新文件从干净状态开始。 */
 static void
 bzero(int dev, int bno)
 {
@@ -48,7 +51,10 @@ bzero(int dev, int bno)
 
 // ---------------- 数据块位图分配与回收 ----------------
 
-/* 位图扫描找到空闲块后在同一事务中登记位图和清零数据块，满盘返回零。 */
+/* 【Lab6·balloc / 磁盘位图】创建文件或扩展文件需要新磁盘块，
+ * 内核必须知道哪一个 1KB 块还空闲。
+ * bread 读取位图块，扫描每一位找到 0 后改为 1，log_write 登记修改，再清零新块并返回块号。 */
+/* 【balloc 与 WAL】位图置 1 和新块清零都属于同一次文件修改，必须登记日志，不能仅靠改内存就算分配完成。 */
 static uint
 balloc(uint dev)
 {
@@ -70,7 +76,10 @@ balloc(uint dev)
   return 0;
 }
 
-/* 释放块前核对位图原状态，再登记位图变化，重复释放属于内核错误。 */
+/* 【Lab6·bfree / 磁盘回收】删除文件、
+ * 释放数据块时，要让以后创建的文件能够重新使用这个磁盘块。
+ * 找到负责该块的位图，把原本表示占用的位清零并通过 WAL 登记；重复释放视为错误。 */
+/* 【bfree】释放时必须先确认这块真的处于已分配状态，再清零位图并登记 WAL，防止同一个块被重复释放。 */
 static void
 bfree(int dev, uint b)
 {
@@ -241,11 +250,14 @@ iunlockput(struct inode *ip)
   iput(ip);
 }
 
-/* 调用者持 inode 锁，地址缺失时分配磁盘块并把间接索引变化记入当前事务。 */
+/* 【Lab6·bmap / 直接与间接索引】readi 只有“文件第几个数据块”，
+ * 但 VirtIO 需要真正的磁盘块号。
+ * 前 12 块直接查 inode.addrs；再往后通过第 13 项找到间接索引块，从其中的地址数组查块号。 */
+/* 【bmap】若文件增长到此前没有分配过的逻辑块，bmap 会申请磁盘块并更新 inode 或间接索引，而非只做查找。 */
 static uint
 bmap(struct inode *ip, uint bn)
 {
-  /* 直接块写在 inode 中，间接块先分配索引页，再为对应槽登记数据块与日志。 */
+  /* 【bmap 两级查找】逻辑块号小于 12 直接从 inode 取块号；更大的块号先读间接索引块，再取其中保存的数据块号。 */
   if (bn < NDIRECT) {
     if (ip->addrs[bn] == 0)
       ip->addrs[bn] = balloc(ip->dev);
@@ -307,7 +319,10 @@ stati(struct inode *ip, struct stat *st)
   st->size = ip->size;
 }
 
-/* 按块读取文件内容，目标为用户地址时通过 copyout 检查权限及 COW。 */
+/* 【Lab6·readi / 文件数据读取】已经通过 FD 找到 inode 后，
+ * 必须按文件偏移找到数据所在的磁盘块。
+ * 循环计算块号与块内偏移，调用 bmap、bread 取得数据，用户目标由 copyout 复制并检查权限。 */
+/* 【readi 到用户空间】读取文件先由 bmap 找块号、bread 找 Cache，最后由 copyout 把数据放入用户缓冲区。 */
 int
 readi(struct inode *ip, int user_dst, uint64 dst, uint off, uint n)
 {
@@ -394,6 +409,9 @@ namecmp(const char *s, const char *t)
 }
 
 /* 在已锁定的目录中查找固定长度名字，返回的新 inode 只有引用，尚未上锁。 */
+/* 【Lab6·目录项 / dirlookup】用户给 open 的是文件名，
+ * 而 inode 只有编号，内核需要一个名字到编号的索引。
+ * 目录本身存放一组 dirent，逐个比较文件名，命中后取出 inum 并获取对应 inode 引用。 */
 struct inode *
 dirlookup(struct inode *dp, char *name, uint *poff)
 {
@@ -459,7 +477,10 @@ skipelem(char *path, char *name)
   return path;
 }
 
-/* 逐级持有当前目录的锁，进入下一层前释放旧锁和引用，避免同时锁住多级目录。 */
+/* 【Lab6·路径解析 / namex】open 接受 /home/a.txt 这样的多级路径，
+ * 不能只在根目录查一次文件名。
+ * 绝对路径从根目录出发，相对路径从 cwd 出发，逐级用 dirlookup 找目录项直到得到目标 inode。 */
+/* 【路径逐级查找】从根目录或当前工作目录起步，每次查一个文件名分量，进入下一层前释放上层的锁和引用。 */
 static struct inode *
 namex(char *path, int nameiparent, char *name)
 {

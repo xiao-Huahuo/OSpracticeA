@@ -16,6 +16,10 @@ extern void strap(void);
 
 /* 完成 M→S 切换前的配置清单；mret 的目标权限来自 mstatus.MPP，目标地址来自 mepc。
  * 本函数按设计直接进入 kernel_main；尾部循环只防止控制流意外从启动函数返回。 */
+/* 【Lab1·start / PMP / satp / mret】entry.S 建好栈后进入这里，
+ * CPU 仍在 M 态，需要先为 S 态内核铺好运行条件。
+ * 先指定 mret 返回到 kernel_main 且目标权限为 S，再委托异常中断、关闭分页、配置物理访问许可与时钟。
+ * 最后执行 mret，硬件才真正从 M 态跳入 S 态，并开始运行 kernel_main。 */
 void
 start(void)
 {
@@ -30,19 +34,19 @@ start(void)
   /* 课程当前只启动 hart 0；tp 保存 CPU 下标，进程锁的中断嵌套据此找到自己的 cpu 结构。 */
   w_tp(0);
 
-  /* medeleg 委托异常，mideleg 委托中断；委托后 S 态内核才能通过自己的陷阱入口处理它们。
-   * stvec 暂指向已对齐的 strap 占位入口，正式分发入口由后续 trapinit 安装。 */
+  /* 【Lab1·异常委托】进入 S 态的内核需要自己处理中断和异常，不能继续把所有事件都留在 M 态。
+   * 这里设置异常与中断委托寄存器，并预置 S 态陷阱入口，后续再安装正式处理函数。 */
   w_medeleg(r_medeleg() | MEDELEG_SUPERVISOR);
   w_mideleg(r_mideleg() | MIDELEG_SUPERVISOR);
   w_stvec((uint64)strap);
 
-  /* satp=0 选择 Bare 模式，此阶段地址直接对应物理地址，kernel_main 稍后建立 Sv39 页表。
-   * sfence.vma 清理本 hart 的旧地址翻译缓存，避免沿用与当前模式不一致的 TLB 条目。 */
+  /* 【Lab1·satp=0】此时 Sv39 页表还没建立，CPU 不能用一个不存在的页表进行地址翻译。
+   * 先关闭分页并同步地址翻译缓存；进入 kernel_main 后才创建真正的内核页表。 */
   w_satp(0);
   sfence_vma();
 
-  /* PMP 物理权限的 0x0f 中 R/W/X 均为 1，A=(0x0f>>3)&3=1，对应 TOR（上界匹配）模式。
-   * 第 0 项下界为 0，配置上界覆盖当前 RAM 与设备，授予后续 S 态取指和访存所需的物理许可。 */
+  /* 【Lab1·PMP】S 态内核马上需要访问 RAM 和 UART 等设备，M 态必须先允许这些物理地址访问。
+   * 这里配置物理内存保护的访问范围及读写执行许可，否则 mret 之后可能连取指或设备访问都失败。 */
   w_pmpaddr0(0x3fffffffffffffull);
   w_pmpcfg0(0xf);
 
@@ -52,8 +56,8 @@ start(void)
   w_mcounteren(r_mcounteren() | 2);
   w_stimecmp(r_time() + 1000000ULL * LAB2_TICK);
 
-  /* 前置配置齐备后执行 mret：CPU 根据 MPP 进入 S 态，并跳到 mepc 指定的 kernel_main。
-   * 这里使用 volatile 保证编译器保留这条控制硬件执行状态的汇编指令。 */
+  /* 【Lab1·mret】前面修改 mstatus 只是写好“将返回 S 态”的条件，CPU 仍然处于 M 态。
+   * 执行 mret 后硬件按照 MPP 切换到 S 态，PC 跳到 mepc 指定的 kernel_main。 */
   asm volatile("mret");
   for (;;)
     ;

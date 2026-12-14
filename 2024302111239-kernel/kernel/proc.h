@@ -12,6 +12,9 @@ enum procstate { UNUSED, USED, RUNNABLE, RUNNING, SLEEPING, ZOMBIE };
 
 /* trapframe 保存 U 态被中断时的全部通用寄存器，并提供跳板切进内核所需的页表、栈和入口。
  * 前五项位于偏移 0～32，ra 从 40 起；字段位置由只读 trampoline.S 的 sd/ld 指令严格约束。 */
+/* 【Lab2/4·Trapframe / 用户现场】进程可能在任意用户指令处被 ecall 或中断打断，
+ * 返回时必须找回当时的寄存器。
+ * 每个进程拥有独立 Trapframe，保存用户寄存器、用户 PC 和进入内核所需的栈、页表地址。 */
 struct trapframe {
   uint64 kernel_satp, kernel_sp, kernel_trap, epc, kernel_hartid;
   uint64 ra, sp, gp, tp, t0, t1, t2, s0, s1;
@@ -24,6 +27,9 @@ struct trapframe {
 
 /* context 仅用于内核调度切换，保存 ra、sp 与 s0～s11 共 14 个寄存器。
  * swtch 是普通函数调用，调用者保存寄存器按 ABI 由调用方处理；用户完整现场另在 trapframe。 */
+/* 【Lab4·Context / 内核现场】进程在内核里让出 CPU 后，
+ * 下次必须从原来的内核调用位置继续运行。
+ * swtch 只保存内核切换所需的 ra、sp、s0～s11；完整用户寄存器另由 Trapframe 保存。 */
 struct context {
   uint64 ra, sp;
   uint64 s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11;
@@ -42,6 +48,9 @@ struct cpu {
 
 /* 进程对象拥有用户页表、trapframe 和独立内核栈，用户物理页可以由 COW 共享并逐次释放引用。
  * parent 连接父子关系，chan 记录睡眠条件，context 使进程恢复到上次让出 CPU 的内核位置。 */
+/* 【Lab4·PCB / proc】一个进程不只是 PID，
+ * 还要保存状态、栈、页表、Trapframe 及打开的文件。
+ * 调度器通过 PCB 判断能否运行，陷入与调度依赖它的执行现场，FD 则通过其中的 ofile[] 找文件。 */
 struct proc {
   struct spinlock lock;
   enum procstate state;
@@ -57,6 +66,8 @@ struct proc {
   uint64 sz, heap_start;
   struct context context;
   /* 文件表项在 fork 时共享引用，cwd 在创建时复制引用，exit 成对归还。 */
+  /* 【Lab6·PCB.ofile / FD】FD 只是当前进程文件表的下标；
+   * read(3) 必须查当前 PCB 的 ofile[3]，才能找到该进程打开的 struct file。 */
   struct file *ofile[NOFILE];
   struct inode *cwd;
   /* 每次用户态时钟中断累加 cpu_ticks，当前连续片长从调度器切入时重新计数。

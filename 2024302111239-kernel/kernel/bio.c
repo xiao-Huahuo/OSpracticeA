@@ -30,7 +30,7 @@ binit(void)
     initsleeplock(&bcache.buf[i].lock, "buffer");
 }
 
-/* 命中时先增加引用再放锁，保证等待睡眠锁期间该槽位仍属于同一磁盘块。 */
+/* 【Cache 命中】查到磁盘块后先给槽位增加引用，再释放全局锁去等单块睡眠锁；否则等待过程中槽位可能被 LFU 淘汰。 */
 static struct buf *
 lookup(uint dev, uint blockno)
 {
@@ -42,7 +42,10 @@ lookup(uint dev, uint blockno)
   return 0;
 }
 
-/* 空槽优先，其余候选只能从 refcnt 为零的槽位选择，访问次数相同时淘汰最早装入者。 */
+/* 【Lab6·LFU / victim】只有 15 个 Cache 槽位，
+ * 新磁盘块读入时若没有空槽，就必须决定覆盖哪一块。
+ * 先排除 refcnt>0 的正在使用或被 WAL 固定的块，再选访问次数最低者；同频则选最早装入的。 */
+/* 【LFU 选择顺序】空槽可直接使用；只有缓存满了才按访问次数与装入时间挑牺牲块，WAL 固定的块绝不参与。 */
 static struct buf *
 victim(void)
 {
@@ -60,6 +63,9 @@ victim(void)
   return chosen;
 }
 
+/* 【Lab6·bget / 缓存唯一性】多个进程可能同时读同一磁盘块，
+ * Cache 必须避免为同一个块建立两份副本。
+ * 先持 bcache.lock 查找；命中加引用再取单块睡眠锁，未命中才尝试选槽，脏块先写回并重新查重。 */
 static struct buf *
 bget(uint dev, uint blockno)
 {
@@ -81,7 +87,7 @@ bget(uint dev, uint blockno)
     release(&bcache.lock);
     acquiresleep(&b->lock);
 
-    /* 脏旧块先按旧身份同步写回，引用保持为 1，其他访问者可登记引用并等待块锁。 */
+    /* 【脏块淘汰】被选中的旧块若已经修改，直接覆盖会丢数据；必须先按旧块号写回磁盘，才能把槽位交给新块。 */
     if (b->valid && b->dirty) {
       virtio_disk_rw(b, 1);
       b->dirty = 0;
@@ -90,8 +96,8 @@ bget(uint dev, uint blockno)
 #endif
     }
     acquire(&bcache.lock);
-    /* I/O 期间目标块可能已被另一个执行流装入，旧块也可能增加等待引用。
-     * 两种情况都先归还当前槽位再重试，避免重复副本或覆盖等待者的旧块。 */
+    /* 【Cache 重新检查】写回脏块要暂时放开全局锁；这段时间其他进程可能已加载新块，或开始等待旧块。
+     * 重新拿锁确认槽位仍可复用，若情况变化就放弃本轮选择，避免出现重复缓存或覆盖等待者。 */
     if (b->refcnt != 1 || lookup(dev, blockno)) {
       release(&bcache.lock);
       brelse(b);
@@ -108,6 +114,9 @@ bget(uint dev, uint blockno)
   }
 }
 
+/* 【Lab6·bread / Cache 读盘】inode 已经给出块号，
+ * 但直接每次访问磁盘太慢，因此先检查这个块是否已缓存。
+ * bget 确定唯一缓存槽并锁住数据；valid=0 才让 VirtIO 真正读盘，随后把缓存数据交给调用者。 */
 struct buf *
 bread(uint dev, uint blockno)
 {

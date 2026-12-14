@@ -1,8 +1,8 @@
-# Context switch
+# 【Lab4·swtch / Context】进程在内核里让出 CPU 后，要保存当前内核执行位置，下一次才能接着上次的调用继续。
 #
 #   void swtch(struct context *old, struct context *new);
 # 
-# Save current registers in old. Load from new.	
+# 【切换顺序】a0 指向旧 Context，a1 指向新 Context；先保存 ra/sp/s0～s11，再加载新 Context，ret 就从新栈的返回位置运行。
 
 
 .globl swtch
@@ -21,7 +21,7 @@ swtch:
         sd s9, 88(a0)
         sd s10, 96(a0)
         sd s11, 104(a0)
-
+# 【Lab4·恢复 Context】因为 CPU 接下来要运行另一个进程，先保存旧内核寄存器，再从新 Context 恢复 ra、sp 和 s0～s11，ret 就进入新执行流。
         ld ra, 0(a1)
         ld sp, 8(a1)
         ld s0, 16(a1)
